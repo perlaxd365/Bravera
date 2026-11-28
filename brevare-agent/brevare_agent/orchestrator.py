@@ -81,6 +81,9 @@ class AgentOrchestrator:
 
         prebuilt_text, extra_messages = self._handle_media(item, run_id, conversation_id, mode)
 
+        if not prebuilt_text:
+            prebuilt_text = self._prebuilt_payment_text(item, run_id, conversation_id)
+
         messages = self._build_messages(item, mode)
         messages.extend(extra_messages)
 
@@ -288,6 +291,56 @@ class AgentOrchestrator:
             )
 
         return "", [{"role": "system", "content": content}]
+
+    def _prebuilt_payment_text(
+        self,
+        item: dict[str, Any],
+        run_id: int,
+        conversation_id: int,
+    ) -> str:
+        """Si el borrador está listo y el cliente pide pagar, envía el pago sin depender del modelo."""
+
+        current = item.get("message") or {}
+        body = (current.get("body") or "").lower()
+
+        if not body:
+            return ""
+
+        keywords = (
+            "pago", "pagar", "yape", "plin", "bcp", "cci", "cuenta",
+            "deposito", "depósito", "donde pago", "dónde pago", "como pago", "cómo pago",
+        )
+
+        if not any(keyword in body for keyword in keywords):
+            return ""
+
+        draft = self._safe_tool("order_draft_get", {"conversation_id": conversation_id}, run_id)
+
+        if not isinstance(draft, dict) or not draft.get("ready"):
+            return ""
+
+        payment = self._safe_tool("payment_info", {"conversation_id": conversation_id}, run_id)
+
+        if not isinstance(payment, dict) or not payment.get("message"):
+            return ""
+
+        header: list[str] = []
+
+        if draft.get("product_name"):
+            header.append(
+                f"Pedido: {draft['product_name']} x{draft.get('quantity')} — {draft.get('total_formatted')}"
+            )
+
+        agency = draft.get("agency") or {}
+
+        if isinstance(agency, dict) and agency.get("address"):
+            header.append(
+                f"Agencia Shalom: {agency['address']} ({agency.get('district')}, {agency.get('province')})"
+            )
+
+        prefix = "\n".join(header) + "\n\n" if header else ""
+
+        return prefix + str(payment["message"])
 
     def _safe_tool(self, name: str, arguments: dict[str, Any], run_id: int) -> Any:
         try:

@@ -43,7 +43,7 @@ class McpClient:
         tools = result.get("tools")
         return tools if isinstance(tools, list) else []
 
-    def call_tool(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    def call_tool(self, name: str, arguments: dict[str, Any]) -> Any:
         result = self._request("tools/call", {"name": name, "arguments": arguments})
 
         content = result.get("content") or []
@@ -63,7 +63,7 @@ class McpClient:
             message = parsed.get("error") if isinstance(parsed, dict) else None
             raise ToolError(message or "La herramienta falló.", parsed)
 
-        return parsed if isinstance(parsed, dict) else {"result": parsed}
+        return parsed
 
     def _request(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
         self._id += 1
