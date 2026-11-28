@@ -74,6 +74,10 @@ class AgentOrderService
         $dni = (string) ($draft['dni'] ?? '');
         $capture = is_array($draft['payment_capture'] ?? null) ? $draft['payment_capture'] : [];
 
+        if (blank($capture['path'] ?? null) && blank($capture['hash'] ?? null) && blank($capture['analysis'] ?? null)) {
+            throw new \RuntimeException('Falta la captura del pago para crear el pedido.');
+        }
+
         $user = $this->guestUser($phone, $name);
 
         if ($user === null) {

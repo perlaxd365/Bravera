@@ -128,7 +128,10 @@ class OrderFlowTest extends TestCase
             'agency_id' => $agency->id,
         ]);
 
-        $first = app(AgentToolRegistry::class)->call('order_create', ['conversation_id' => $conversation->id]);
+        $first = app(AgentToolRegistry::class)->call('order_create', [
+            'conversation_id' => $conversation->id,
+            'payment_capture' => ['path' => '/tmp/captura.jpg', 'hash' => 'hash-1', 'mime' => 'image/jpeg'],
+        ]);
         $second = app(AgentToolRegistry::class)->call('order_create', ['conversation_id' => $conversation->id]);
 
         $this->assertFalse($first['already_created']);
@@ -171,7 +174,10 @@ class OrderFlowTest extends TestCase
             'agency_id' => $agency->id,
         ]);
 
-        $result = app(AgentToolRegistry::class)->call('order_create', ['conversation_id' => $conversation->id]);
+        $result = app(AgentToolRegistry::class)->call('order_create', [
+            'conversation_id' => $conversation->id,
+            'payment_capture' => ['path' => '/tmp/captura.jpg', 'hash' => 'hash-ticket', 'mime' => 'image/jpeg'],
+        ]);
         $order = Order::query()->where('order_number', $result['order_number'])->firstOrFail();
 
         $url = URL::temporarySignedRoute('store.ticket', now()->addDay(), ['order' => $order->order_number]);
