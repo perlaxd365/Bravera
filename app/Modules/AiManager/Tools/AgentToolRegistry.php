@@ -605,17 +605,42 @@ class AgentToolRegistry
             ? $this->drafts->get((int) $arguments['conversation_id'])
             : null;
 
+        $yape = preg_replace('/\D+/', '', (string) ($payment['yape'] ?? '')) ?? '';
+        $yapeDisplay = strlen($yape) === 9
+            ? substr($yape, 0, 3).' '.substr($yape, 3, 3).' '.substr($yape, 6, 3)
+            : $yape;
+
+        $lines = [
+            'Datos para el pago:',
+            '',
+            '🏦 '.($payment['bank'] ?? 'BCP').' – '.($payment['account_type'] ?? 'Cuenta Corriente Soles'),
+            'N.°: '.($payment['account'] ?? ''),
+            '',
+            '🔹 CCI:',
+            (string) ($payment['cci'] ?? ''),
+            '',
+            '📲 Yape / Plin: '.$yapeDisplay,
+            '👤 Titular: '.($payment['holder'] ?? ''),
+        ];
+
+        if (isset($draft['total'])) {
+            $lines[] = '';
+            $lines[] = 'Monto a pagar: '.$draft['total_formatted'];
+        }
+
         return [
             'bank' => $payment['bank'] ?? null,
             'account_type' => $payment['account_type'] ?? null,
             'account' => $payment['account'] ?? null,
             'cci' => $payment['cci'] ?? null,
-            'yape' => $payment['yape'] ?? null,
+            'yape' => $yape,
+            'yape_display' => $yapeDisplay,
             'holder' => $payment['holder'] ?? null,
             'amount' => $draft['total'] ?? null,
             'amount_formatted' => $draft['total_formatted'] ?? null,
             'product' => $draft['product_name'] ?? null,
             'quantity' => $draft['quantity'] ?? null,
+            'message' => implode("\n", $lines),
         ];
     }
 

@@ -76,6 +76,8 @@ class AgentOrchestrator:
             return
 
         started = time.monotonic()
+        message_id = int(message["id"])
+        context: dict[str, Any] = {"image_sent": False, "ticket_text": ""}
 
         prebuilt_text, extra_messages = self._handle_media(item, run_id, conversation_id, mode)
 
@@ -131,7 +133,14 @@ class AgentOrchestrator:
                     elif tool_call.name not in allowed:
                         tool_result = {"error": f"Herramienta no permitida: {tool_call.name}"}
                     else:
-                        tool_result = self._execute_tool(tool_call.name, tool_call.arguments, run_id)
+                        tool_result = self._execute_tool(
+                            tool_call.name,
+                            tool_call.arguments,
+                            run_id,
+                            conversation_id,
+                            message_id,
+                            context,
+                        )
 
                     messages.append(
                         {
@@ -147,6 +156,9 @@ class AgentOrchestrator:
                     break
 
         final_text = (final_text or "").strip()
+
+        if context["ticket_text"] and context["ticket_text"] not in final_text:
+            final_text = (final_text + "\n\n" + context["ticket_text"]).strip()
 
         if not final_text:
             final_text = self._fallback_text(mode)
@@ -190,9 +202,6 @@ class AgentOrchestrator:
         mode: str,
     ) -> tuple[str, list[dict[str, Any]]]:
         """Descarga la imagen, la analiza y, si el borrador está listo, crea el pedido."""
-
-        if mode != "commercial":
-            return "", []
 
         message = item.get("message") or {}
         media = message.get("media") if isinstance(message.get("media"), dict) else {}
@@ -291,8 +300,86 @@ class AgentOrchestrator:
         except Exception as exc:  # noqa: BLE001
             return {"error": str(exc)}
 
-    def _execute_tool(self, name: str, arguments: dict[str, Any], run_id: int) -> Any:
-        return self._safe_tool(name, arguments, run_id)
+    def _execute_tool(
+        self,
+        name: str,
+        arguments: dict[str, Any],
+        run_id: int,
+        conversation_id: int,
+        message_id: int,
+        context: dict[str, Any],
+    ) -> Any:
+        payload = dict(arguments or {})
+        payload["run_id"] = run_id
+
+        # El modelo no siempre conoce el conversation_id; lo inyecta el orquestador.
+        if name in {"order_draft_get", "order_draft_update", "payment_info", "order_create"}:
+            payload["conversation_id"] = conversation_id
+
+        if name == "wa_send_image":
+            payload["message_id"] = message_id
+
+        try:
+            result = self._mcp.call_tool(name, payload)
+        except (ToolError, McpError) as exc:
+            return {"error": str(exc), "details": getattr(exc, "details", {})}
+        except Exception as exc:  # noqa: BLE001
+            return {"error": str(exc)}
+
+        if name == "order_create" and isinstance(result, dict) and result.get("ticket_text"):
+            context["ticket_text"] = str(result["ticket_text"])
+
+        if name == "catalog_search":
+            self._maybe_send_product_image(result, message_id, run_id, context)
+
+        return result
+
+    def _maybe_send_product_image(
+        self,
+        result: Any,
+        message_id: int,
+        run_id: int,
+        context: dict[str, Any],
+    ) -> None:
+        """Envía la foto real cuando la búsqueda devuelve un único producto."""
+
+        if context.get("image_sent"):
+            return
+
+        products = result if isinstance(result, list) else []
+
+        if len(products) != 1 or not isinstance(products[0], dict):
+            return
+
+        product = products[0]
+        image = product.get("image")
+
+        if not image or not product.get("in_stock"):
+            return
+
+        caption_parts = [str(product.get("name") or "Producto")]
+
+        price = product.get("price_range") or (
+            f"S/ {product.get('price')}" if product.get("price") is not None else None
+        )
+
+        if price:
+            caption_parts.append(f"Precio: {price}")
+
+        if product.get("stock") is not None:
+            caption_parts.append(f"Stock: {product.get('stock')} unidades")
+
+        try:
+            self._mcp.call_tool("wa_send_image", {
+                "message_id": message_id,
+                "image_url": image,
+                "caption": "\n".join(caption_parts),
+                "run_id": run_id,
+            })
+            context["image_sent"] = True
+            logger.info("Imagen de producto enviada automáticamente: %s", product.get("name"))
+        except (ToolError, McpError) as exc:
+            logger.warning("No se pudo enviar la imagen del producto: %s", exc)
 
     def _build_messages(self, item: dict[str, Any], mode: str) -> list[dict[str, Any]]:
         contact = item.get("contact") or {}

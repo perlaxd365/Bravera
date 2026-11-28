@@ -151,8 +151,13 @@ class OrderFlowTest extends TestCase
         ]);
 
         $this->assertSame('902517849', $info['yape']);
+        $this->assertSame('902 517 849', $info['yape_display']);
         $this->assertSame('César Baca', $info['holder']);
         $this->assertSame(49.90, (float) $info['amount']);
+        $this->assertStringContainsString('Datos para el pago:', $info['message']);
+        $this->assertStringContainsString('902 517 849', $info['message']);
+        $this->assertStringContainsString('César Baca', $info['message']);
+        $this->assertStringContainsString('Monto a pagar: S/ 49.90', $info['message']);
     }
 
     public function test_el_ticket_publico_funciona_con_url_firmada(): void
