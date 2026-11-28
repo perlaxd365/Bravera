@@ -1,0 +1,138 @@
+<?php
+
+namespace App\Modules\AiManager\Services;
+
+use App\Modules\AiManager\Enums\ConversationMode;
+use App\Modules\AiManager\Enums\MessageDirection;
+use App\Modules\AiManager\Enums\MessageStatus;
+use App\Modules\AiManager\Jobs\SendWhatsAppMessageJob;
+use App\Modules\AiManager\Models\WaConversation;
+use App\Modules\AiManager\Models\WaMessage;
+use App\Modules\AiManager\Services\WhatsApp\CloudApiClient;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
+use Throwable;
+
+/**
+ * Envía respuestas por WhatsApp y registra cada intento.
+ *
+ * El envío real siempre ocurre en una cola: un webhook nunca debe bloquearse
+ * esperando a la Graph API ni perder una respuesta si Meta está lento.
+ */
+class OutboxService
+{
+    public function __construct(
+        private readonly CloudApiClient $client,
+    ) {}
+
+    public function reply(WaMessage $inbound, string $body): WaMessage
+    {
+        return $this->queue($inbound->conversation, $body);
+    }
+
+    public function queue(WaConversation $conversation, string $body): WaMessage
+    {
+        $message = WaMessage::create([
+            'wa_conversation_id' => $conversation->id,
+            'direction' => MessageDirection::OUTBOUND,
+            'type' => 'text',
+            'body' => $body,
+            'status' => MessageStatus::QUEUED,
+        ]);
+
+        $conversation->update([
+            'last_message_at' => now(),
+            'message_count' => $conversation->message_count + 1,
+        ]);
+
+        SendWhatsAppMessageJob::dispatch($message->id);
+
+        return $message;
+    }
+
+    public function deliver(WaMessage $message): void
+    {
+        if ($message->status === MessageStatus::SENT || $message->wa_message_id !== null) {
+            return;
+        }
+
+        $conversation = $message->conversation()->with('contact')->first();
+        $contact = $conversation?->contact;
+
+        if ($conversation === null || $contact === null) {
+            return;
+        }
+
+        $body = trim((string) $message->body);
+
+        if ($body === '') {
+            $message->update([
+                'status' => MessageStatus::SKIPPED,
+                'error' => 'Mensaje sin contenido.',
+            ]);
+
+            return;
+        }
+
+        if (config('ai_manager.dry_run', false)) {
+            $message->update([
+                'status' => MessageStatus::SENT,
+                'sent_at' => now(),
+                'raw' => ['dry_run' => true, 'to' => $contact->wa_id, 'body' => $body],
+                'error' => null,
+            ]);
+
+            Log::info('WhatsApp dry-run: mensaje no enviado a Meta.', ['message_id' => $message->id]);
+
+            return;
+        }
+
+        try {
+            $result = $this->client->sendText($this->numberKey($conversation), $contact->wa_id, $body);
+
+            $message->update([
+                'status' => MessageStatus::SENT,
+                'wa_message_id' => $result['wa_message_id'] ?? $message->wa_message_id,
+                'sent_at' => now(),
+                'raw' => $result['raw'],
+                'error' => null,
+            ]);
+        } catch (Throwable $exception) {
+            $message->update([
+                'status' => MessageStatus::FAILED,
+                'error' => Str::limit($exception->getMessage(), 1000),
+            ]);
+
+            Log::warning('Falló el envío de un mensaje de WhatsApp.', [
+                'message_id' => $message->id,
+                'exception' => $exception::class,
+            ]);
+
+            throw $exception;
+        }
+    }
+
+    public function markRead(WaMessage $inbound): void
+    {
+        $waMessageId = (string) $inbound->wa_message_id;
+
+        if ($waMessageId === '') {
+            return;
+        }
+
+        try {
+            $conversation = $inbound->conversation;
+            $this->client->markRead($this->numberKey($conversation), $waMessageId);
+        } catch (Throwable $exception) {
+            Log::info('No se pudo marcar como leído el mensaje de WhatsApp.', [
+                'message_id' => $inbound->id,
+                'exception' => $exception::class,
+            ]);
+        }
+    }
+
+    private function numberKey(WaConversation $conversation): string
+    {
+        return $conversation->mode === ConversationMode::ADMIN ? 'admin' : 'commercial';
+    }
+}

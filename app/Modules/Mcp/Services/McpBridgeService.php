@@ -5,6 +5,7 @@ namespace App\Modules\Mcp\Services;
 use App\Http\Controllers\Api\V1\CatalogOptionsController;
 use App\Http\Controllers\Api\V1\ProductController;
 use App\Http\Requests\Api\StoreProductRequest;
+use App\Modules\AiManager\Tools\AgentToolRegistry;
 use App\Modules\Mcp\Exceptions\McpToolException;
 use App\Modules\Product\Services\ProductPublicationApiService;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
@@ -15,12 +16,21 @@ class McpBridgeService
 {
     public function __construct(
         private readonly ProductPublicationApiService $publication,
+        private readonly AgentToolRegistry $agentTools,
     ) {}
 
     /**
      * @return array<int, array<string, mixed>>
      */
     public function tools(): array
+    {
+        return array_merge($this->productTools(), $this->agentTools->definitions());
+    }
+
+    /**
+     * @return array<int, array<string, mixed>>
+     */
+    private function productTools(): array
     {
         return [
             [
@@ -65,6 +75,10 @@ class McpBridgeService
      */
     public function callTool(string $name, array $arguments): array
     {
+        if ($this->agentTools->has($name)) {
+            return $this->agentTools->call($name, $arguments);
+        }
+
         return match ($name) {
             'consultar_catalogo' => app(CatalogOptionsController::class)()->getData(true),
             'consultar_producto' => $this->consultProduct($arguments),

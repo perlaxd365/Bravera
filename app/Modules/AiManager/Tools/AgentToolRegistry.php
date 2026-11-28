@@ -1,0 +1,543 @@
+<?php
+
+namespace App\Modules\AiManager\Tools;
+
+use App\Modules\AiManager\Enums\RunStatus;
+use App\Modules\AiManager\Enums\ToolRisk;
+use App\Modules\AiManager\Models\AgentRun;
+use App\Modules\AiManager\Models\AgentUsageDaily;
+use App\Modules\AiManager\Models\WaConversation;
+use App\Modules\AiManager\Models\WaMessage;
+use App\Modules\AiManager\Services\AgentPresence;
+use App\Modules\AiManager\Services\AuditService;
+use App\Modules\AiManager\Services\InboxLeaseService;
+use App\Modules\AiManager\Services\MemoryService;
+use App\Modules\AiManager\Services\OutboxService;
+use App\Modules\AiManager\Services\StoreInsightService;
+use App\Modules\Mcp\Exceptions\McpToolException;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
+use Illuminate\Support\Str;
+use Throwable;
+
+/**
+ * Catálogo de herramientas que el agente puede ejecutar contra Laravel.
+ *
+ * La IA no tiene acceso a SQL ni a la base de datos: solo puede invocar estas
+ * operaciones, con argumentos validados y sin efectos fuera de los servicios
+ * del dominio (pedidos, pagos, catálogo, WhatsApp).
+ */
+class AgentToolRegistry
+{
+    private const READ = 'read';
+
+    private const ORDINARY = 'ordinary';
+
+    private const SENSITIVE = 'sensitive';
+
+    public function __construct(
+        private readonly StoreInsightService $insights,
+        private readonly InboxLeaseService $lease,
+        private readonly OutboxService $outbox,
+        private readonly MemoryService $memory,
+        private readonly AgentPresence $presence,
+        private readonly AuditService $audit,
+    ) {}
+
+    /**
+     * @return array<int, array<string, mixed>>
+     */
+    public function definitions(): array
+    {
+        return [
+            $this->tool('wa_heartbeat', 'Latido del agente', 'Registra que el agente local está en línea y disponible para atender mensajes.', self::ORDINARY, [
+                'agent_id' => ['type' => 'string', 'minLength' => 1, 'maxLength' => 120],
+            ], ['agent_id']),
+
+            $this->tool('wa_pull_messages', 'Reclamar mensajes pendientes', 'Toma mensajes entrantes pendientes con un lease, su historial y su memoria. Devuelve el trabajo a procesar.', self::ORDINARY, [
+                'agent_id' => ['type' => 'string', 'minLength' => 1, 'maxLength' => 120],
+                'limit' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 20],
+            ], ['agent_id']),
+
+            $this->tool('wa_reply', 'Responder por WhatsApp', 'Envía una respuesta de texto al cliente o administrador dueño del mensaje indicado.', self::ORDINARY, [
+                'message_id' => ['type' => 'integer', 'minimum' => 1],
+                'body' => ['type' => 'string', 'minLength' => 1, 'maxLength' => 4096],
+            ], ['message_id', 'body']),
+
+            $this->tool('wa_mark_read', 'Marcar como leído', 'Marca como leído en WhatsApp el mensaje entrante indicado.', self::ORDINARY, [
+                'message_id' => ['type' => 'integer', 'minimum' => 1],
+            ], ['message_id']),
+
+            $this->tool('wa_complete_run', 'Cerrar un trabajo', 'Marca como atendido el trabajo del agente y registra modelo, tokens y costo.', self::ORDINARY, [
+                'run_id' => ['type' => 'integer', 'minimum' => 1],
+                'provider' => ['type' => 'string', 'enum' => ['ollama', 'deepseek']],
+                'model' => ['type' => 'string', 'maxLength' => 120],
+                'tokens_in' => ['type' => 'integer', 'minimum' => 0],
+                'tokens_out' => ['type' => 'integer', 'minimum' => 0],
+                'cost' => ['type' => 'number', 'minimum' => 0],
+                'latency_ms' => ['type' => 'integer', 'minimum' => 0],
+            ], ['run_id']),
+
+            $this->tool('wa_fail_run', 'Fallar un trabajo', 'Marca el trabajo como fallido y, si corresponde, lo devuelve a la cola para reintento.', self::ORDINARY, [
+                'run_id' => ['type' => 'integer', 'minimum' => 1],
+                'error' => ['type' => 'string', 'minLength' => 1, 'maxLength' => 1000],
+                'retryable' => ['type' => 'boolean'],
+            ], ['run_id', 'error']),
+
+            $this->tool('wa_conversations_list', 'Listar conversaciones', 'Lista conversaciones recientes con su contacto, modo y último mensaje.', self::READ, [
+                'mode' => ['type' => 'string', 'enum' => ['admin', 'commercial']],
+                'status' => ['type' => 'string', 'enum' => ['open', 'pending', 'handoff', 'closed']],
+                'limit' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 50],
+            ], []),
+
+            $this->tool('reports_sales', 'Reporte de ventas', 'Resume ventas, ingresos, costo, utilidad, unidades, ticket promedio y productos más vendidos de un periodo.', self::READ, [
+                'period' => ['type' => 'string', 'enum' => ['today', 'yesterday', 'week', 'month']],
+                'from' => ['type' => 'string', 'format' => 'date'],
+                'to' => ['type' => 'string', 'format' => 'date'],
+            ], []),
+
+            $this->tool('orders_list', 'Listar pedidos', 'Lista pedidos con estado, pago, cliente, total y saldo pendiente.', self::READ, [
+                'status' => ['type' => 'string'],
+                'payment_status' => ['type' => 'string'],
+                'from' => ['type' => 'string', 'format' => 'date'],
+                'to' => ['type' => 'string', 'format' => 'date'],
+                'search' => ['type' => 'string', 'maxLength' => 120],
+                'limit' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 50],
+            ], []),
+
+            $this->tool('orders_get', 'Ver un pedido', 'Devuelve el detalle completo de un pedido por número.', self::READ, [
+                'order_number' => ['type' => 'string', 'minLength' => 1, 'maxLength' => 60],
+            ], ['order_number']),
+
+            $this->tool('payments_pending', 'Cobros pendientes', 'Lista pedidos con pago pendiente y su saldo, opcionalmente con antigüedad mínima.', self::READ, [
+                'min_age_hours' => ['type' => 'integer', 'minimum' => 0],
+                'limit' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 50],
+            ], []),
+
+            $this->tool('customers_get', 'Consultar cliente', 'Busca un cliente por teléfono, email o user_id y devuelve su historial reciente.', self::READ, [
+                'phone' => ['type' => 'string', 'maxLength' => 40],
+                'email' => ['type' => 'string', 'maxLength' => 160],
+                'user_id' => ['type' => 'integer', 'minimum' => 1],
+            ], []),
+
+            $this->tool('catalog_search', 'Buscar en el catálogo', 'Busca productos por nombre, slug o SKU y devuelve precio, stock y variantes.', self::READ, [
+                'query' => ['type' => 'string', 'maxLength' => 120],
+                'limit' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 20],
+            ], []),
+
+            $this->tool('stock_check', 'Consultar stock', 'Devuelve el stock disponible por variante de un producto o SKU.', self::READ, [
+                'sku' => ['type' => 'string', 'maxLength' => 100],
+                'product' => ['type' => 'string', 'maxLength' => 120],
+            ], []),
+
+            $this->tool('memory_get', 'Leer memoria', 'Recupera el resumen y los hechos recordados de una conversación.', self::READ, [
+                'conversation_id' => ['type' => 'integer', 'minimum' => 1],
+            ], ['conversation_id']),
+
+            $this->tool('memory_put', 'Guardar memoria', 'Guarda el resumen y los hechos de una conversación para mantener contexto.', self::ORDINARY, [
+                'conversation_id' => ['type' => 'integer', 'minimum' => 1],
+                'summary' => ['type' => 'string', 'maxLength' => 4000],
+                'facts' => ['type' => 'object', 'additionalProperties' => true],
+            ], ['conversation_id']),
+        ];
+    }
+
+    public function has(string $name): bool
+    {
+        foreach ($this->definitions() as $definition) {
+            if ($definition['name'] === $name) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @param  array<string, mixed>  $arguments
+     * @return array<string, mixed>
+     */
+    public function call(string $name, array $arguments): array
+    {
+        $startedAt = microtime(true);
+
+        try {
+            $result = match ($name) {
+                'wa_heartbeat' => $this->presence->heartbeat($this->requireString($arguments, 'agent_id')),
+                'wa_pull_messages' => $this->lease->claim(
+                    $this->requireString($arguments, 'agent_id'),
+                    (int) ($arguments['limit'] ?? 5),
+                ),
+                'wa_reply' => $this->reply($arguments),
+                'wa_mark_read' => $this->markRead($arguments),
+                'wa_complete_run' => $this->completeRun($arguments),
+                'wa_fail_run' => $this->failRun($arguments),
+                'wa_conversations_list' => $this->conversations($arguments),
+                'reports_sales' => $this->insights->salesSummary($arguments),
+                'orders_list' => $this->insights->ordersList($arguments),
+                'orders_get' => $this->orderDetail($arguments),
+                'payments_pending' => $this->insights->pendingPayments($arguments),
+                'customers_get' => $this->customer($arguments),
+                'catalog_search' => $this->insights->catalogSearch($arguments),
+                'stock_check' => $this->stock($arguments),
+                'memory_get' => $this->memory->get($this->requireInt($arguments, 'conversation_id')),
+                'memory_put' => $this->memory->put(
+                    $this->requireInt($arguments, 'conversation_id'),
+                    isset($arguments['summary']) ? (string) $arguments['summary'] : null,
+                    is_array($arguments['facts'] ?? null) ? $arguments['facts'] : [],
+                ),
+                default => throw new McpToolException("La herramienta '{$name}' no existe."),
+            };
+
+            $this->recordCall($arguments, $name, $startedAt);
+
+            return $result;
+        } catch (McpToolException $exception) {
+            $this->recordCall($arguments, $name, $startedAt, $exception->getMessage());
+
+            throw $exception;
+        } catch (ModelNotFoundException) {
+            $this->recordCall($arguments, $name, $startedAt, 'Recurso no encontrado.');
+
+            throw new McpToolException('No se encontró el recurso solicitado.');
+        } catch (Throwable $exception) {
+            $this->recordCall($arguments, $name, $startedAt, 'Error interno de la herramienta.');
+
+            logger()->warning('Falló una herramienta del AI Manager.', [
+                'tool' => $name,
+                'exception' => $exception::class,
+                'message' => $exception->getMessage(),
+            ]);
+
+            throw new McpToolException('La herramienta no pudo completar la operación.', [
+                'exception' => $exception::class,
+            ]);
+        }
+    }
+
+    /**
+     * @param  array<string, mixed>  $arguments
+     * @return array<string, mixed>
+     */
+    private function reply(array $arguments): array
+    {
+        $messageId = $this->requireInt($arguments, 'message_id');
+        $body = $this->requireString($arguments, 'body');
+
+        $inbound = WaMessage::query()->with('conversation.contact')->find($messageId);
+
+        if ($inbound === null) {
+            throw new McpToolException('No se encontró el mensaje a responder.');
+        }
+
+        $contact = $inbound->conversation?->contact;
+
+        if ($contact !== null && (! $contact->opt_in || $contact->blocked_at !== null)) {
+            throw new McpToolException('El contacto no acepta mensajes.');
+        }
+
+        $outbound = $this->outbox->reply($inbound, $body);
+
+        return [
+            'outbound_message_id' => $outbound->id,
+            'status' => $outbound->status->value,
+            'to' => $contact?->wa_id,
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $arguments
+     * @return array<string, mixed>
+     */
+    private function markRead(array $arguments): array
+    {
+        $message = WaMessage::query()->with('conversation')->find($this->requireInt($arguments, 'message_id'));
+
+        if ($message === null) {
+            throw new McpToolException('No se encontró el mensaje.');
+        }
+
+        $this->outbox->markRead($message);
+        $message->update(['read_at' => now()]);
+
+        return ['ok' => true, 'message_id' => $message->id];
+    }
+
+    /**
+     * @param  array<string, mixed>  $arguments
+     * @return array<string, mixed>
+     */
+    private function completeRun(array $arguments): array
+    {
+        $run = AgentRun::query()->find($this->requireInt($arguments, 'run_id'));
+
+        if ($run === null) {
+            throw new McpToolException('No se encontró el trabajo del agente.');
+        }
+
+        $provider = (string) ($arguments['provider'] ?? 'ollama');
+        $model = (string) ($arguments['model'] ?? '');
+        $tokensIn = (int) ($arguments['tokens_in'] ?? 0);
+        $tokensOut = (int) ($arguments['tokens_out'] ?? 0);
+        $cost = (float) ($arguments['cost'] ?? 0);
+        $actor = (string) ($run->lease_owner ?? 'agent');
+
+        $run->update([
+            'status' => RunStatus::DONE,
+            'model' => $model !== '' ? $model : null,
+            'tokens_in' => $tokensIn,
+            'tokens_out' => $tokensOut,
+            'cost' => $cost,
+            'latency_ms' => (int) ($arguments['latency_ms'] ?? 0),
+            'finished_at' => now(),
+            'lease_owner' => null,
+            'lease_until' => null,
+        ]);
+
+        if ($model !== '') {
+            $usage = AgentUsageDaily::query()->firstOrCreate(
+                ['usage_date' => now()->toDateString(), 'provider' => $provider, 'model' => $model],
+                ['runs' => 0, 'tokens_in' => 0, 'tokens_out' => 0, 'cost' => 0],
+            );
+
+            $usage->incrementEach([
+                'runs' => 1,
+                'tokens_in' => $tokensIn,
+                'tokens_out' => $tokensOut,
+                'cost' => $cost,
+            ]);
+        }
+
+        $this->audit->record(
+            $actor,
+            'agent.run.completed',
+            'agent_run',
+            (string) $run->id,
+        );
+
+        return ['ok' => true, 'run_id' => $run->id, 'status' => RunStatus::DONE->value];
+    }
+
+    /**
+     * @param  array<string, mixed>  $arguments
+     * @return array<string, mixed>
+     */
+    private function failRun(array $arguments): array
+    {
+        $run = AgentRun::query()->find($this->requireInt($arguments, 'run_id'));
+
+        if ($run === null) {
+            throw new McpToolException('No se encontró el trabajo del agente.');
+        }
+
+        $retryable = (bool) ($arguments['retryable'] ?? true);
+        $maxAttempts = (int) config('ai_manager.agent.max_attempts', 5);
+        $willRetry = $retryable && $run->attempts < $maxAttempts;
+
+        $run->update([
+            'status' => $willRetry ? RunStatus::PENDING : RunStatus::FAILED,
+            'error' => Str::limit((string) $arguments['error'], 1000),
+            'lease_owner' => null,
+            'lease_until' => null,
+            'finished_at' => $willRetry ? null : now(),
+        ]);
+
+        return [
+            'ok' => true,
+            'run_id' => $run->id,
+            'status' => $run->status->value,
+            'will_retry' => $willRetry,
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $arguments
+     * @return array<string, mixed>
+     */
+    private function conversations(array $arguments): array
+    {
+        $limit = min(max((int) ($arguments['limit'] ?? 20), 1), 50);
+
+        $query = WaConversation::query()
+            ->with(['contact', 'messages' => fn ($messages) => $messages->latest('id')->limit(1)])
+            ->latest('last_message_at');
+
+        if (filled($arguments['mode'] ?? null)) {
+            $query->where('mode', (string) $arguments['mode']);
+        }
+
+        if (filled($arguments['status'] ?? null)) {
+            $query->where('status', (string) $arguments['status']);
+        }
+
+        $conversations = $query->limit($limit)->get();
+
+        return [
+            'count' => $conversations->count(),
+            'items' => $conversations->map(fn (WaConversation $conversation) => [
+                'id' => $conversation->id,
+                'mode' => $conversation->mode->value,
+                'status' => $conversation->status,
+                'contact' => [
+                    'wa_id' => $conversation->contact?->wa_id,
+                    'name' => $conversation->contact?->name,
+                    'role' => $conversation->contact?->role->value,
+                ],
+                'last_message' => [
+                    'direction' => $conversation->messages->first()?->direction->value,
+                    'body' => $conversation->messages->first()?->body,
+                    'at' => $conversation->messages->first()?->created_at?->toIso8601String(),
+                ],
+                'window_expires_at' => $conversation->window_expires_at?->toIso8601String(),
+                'within_service_window' => $conversation->isWithinServiceWindow(),
+            ])->all(),
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $arguments
+     * @return array<string, mixed>
+     */
+    private function orderDetail(array $arguments): array
+    {
+        $order = $this->insights->orderDetail($this->requireString($arguments, 'order_number'));
+
+        if ($order === null) {
+            throw new McpToolException('No se encontró el pedido.');
+        }
+
+        return $order;
+    }
+
+    /**
+     * @param  array<string, mixed>  $arguments
+     * @return array<string, mixed>
+     */
+    private function customer(array $arguments): array
+    {
+        $customer = $this->insights->customerLookup($arguments);
+
+        if ($customer === null) {
+            throw new McpToolException('No se encontró el cliente.');
+        }
+
+        return $customer;
+    }
+
+    /**
+     * @param  array<string, mixed>  $arguments
+     * @return array<string, mixed>
+     */
+    private function stock(array $arguments): array
+    {
+        $stock = $this->insights->stockCheck($arguments);
+
+        if ($stock === null) {
+            throw new McpToolException('No se encontró el producto o SKU.');
+        }
+
+        return $stock;
+    }
+
+    /**
+     * @param  array<string, mixed>  $arguments
+     */
+    private function recordCall(array $arguments, string $name, float $startedAt, ?string $error = null): void
+    {
+        $runId = $arguments['run_id'] ?? null;
+
+        if (! is_numeric($runId) || ! AgentRun::query()->whereKey((int) $runId)->exists()) {
+            return;
+        }
+
+        try {
+            $run = AgentRun::query()->find((int) $runId);
+
+            $run?->toolCalls()->create([
+                'tool' => $name,
+                'risk' => $this->riskOf($name),
+                'arguments' => $this->redact($arguments),
+                'status' => $error === null ? 'ok' : 'error',
+                'duration_ms' => (int) round((microtime(true) - $startedAt) * 1000),
+                'error' => $error,
+            ]);
+        } catch (Throwable) {
+            // La auditoría nunca debe romper la operación principal.
+        }
+    }
+
+    private function riskOf(string $name): string
+    {
+        foreach ($this->definitions() as $definition) {
+            if ($definition['name'] === $name) {
+                return (string) $definition['risk'];
+            }
+        }
+
+        return self::READ;
+    }
+
+    /**
+     * @param  array<string, mixed>  $arguments
+     * @return array<string, mixed>
+     */
+    private function redact(array $arguments): array
+    {
+        $redacted = $arguments;
+        unset($redacted['body'], $redacted['summary']);
+
+        return $redacted;
+    }
+
+    /**
+     * @param  array<int, array<string, mixed>>  $properties
+     * @param  array<int, string>  $required
+     * @return array<string, mixed>
+     */
+    private function tool(string $name, string $title, string $description, string $risk, array $properties, array $required): array
+    {
+        $riskEnum = match ($risk) {
+            self::ORDINARY => ToolRisk::ORDINARY,
+            self::SENSITIVE => ToolRisk::SENSITIVE,
+            default => ToolRisk::READ,
+        };
+
+        return [
+            'name' => $name,
+            'title' => $title,
+            'description' => $description,
+            'risk' => $riskEnum->value,
+            'inputSchema' => [
+                'type' => 'object',
+                'properties' => $properties,
+                'required' => $required,
+                'additionalProperties' => false,
+            ],
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $arguments
+     */
+    private function requireString(array $arguments, string $key): string
+    {
+        $value = trim((string) ($arguments[$key] ?? ''));
+
+        if ($value === '') {
+            throw new McpToolException("Falta el argumento obligatorio '{$key}'.");
+        }
+
+        return $value;
+    }
+
+    /**
+     * @param  array<string, mixed>  $arguments
+     */
+    private function requireInt(array $arguments, string $key): int
+    {
+        if (! isset($arguments[$key]) || ! is_numeric($arguments[$key])) {
+            throw new McpToolException("Falta el argumento numérico obligatorio '{$key}'.");
+        }
+
+        return (int) $arguments[$key];
+    }
+}

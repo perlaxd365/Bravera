@@ -50,17 +50,23 @@ class McpEndpointTest extends TestCase
             ->assertJsonPath('result.protocolVersion', '2025-06-18')
             ->assertJsonPath('result.serverInfo.name', 'brevare-products');
 
-        $this->withToken(self::TOKEN)
+        $response = $this->withToken(self::TOKEN)
             ->postJson('/mcp', [
                 'jsonrpc' => '2.0',
                 'id' => 2,
                 'method' => 'tools/list',
             ])
             ->assertOk()
-            ->assertJsonCount(3, 'result.tools')
             ->assertJsonPath('result.tools.0.name', 'consultar_catalogo')
             ->assertJsonPath('result.tools.1.name', 'consultar_producto')
             ->assertJsonPath('result.tools.2.name', 'publicar_producto');
+
+        $names = collect($response->json('result.tools'))->pluck('name');
+
+        $this->assertContains('wa_pull_messages', $names);
+        $this->assertContains('reports_sales', $names);
+        $this->assertContains('orders_list', $names);
+        $this->assertContains('payments_pending', $names);
     }
 
     public function test_consulta_catalogo_a_traves_de_la_api_interna(): void

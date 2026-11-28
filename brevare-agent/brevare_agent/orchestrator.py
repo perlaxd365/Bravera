@@ -1,0 +1,252 @@
+from __future__ import annotations
+
+import json
+import logging
+import time
+from typing import Any
+
+from brevare_agent.config import Config
+from brevare_agent.llm.router import LlmRouter
+from brevare_agent.mcp_client import McpClient, McpError, ToolError
+from brevare_agent.prompts import render_memory, system_prompt
+from brevare_agent.safety import (
+    allowed_tools,
+    build_openai_tools,
+    redact_messages,
+    serialize_tool_result,
+)
+
+logger = logging.getLogger(__name__)
+
+
+class AgentOrchestrator:
+    def __init__(self, config: Config, mcp: McpClient, router: LlmRouter) -> None:
+        self._config = config
+        self._mcp = mcp
+        self._router = router
+        self._mcp_tools: list[dict[str, Any]] = []
+
+    def bootstrap(self) -> None:
+        self._mcp.initialize()
+        self._mcp_tools = self._mcp.list_tools()
+        logger.info("Herramientas MCP disponibles: %d", len(self._mcp_tools))
+
+    def run_once(self) -> int:
+        self._mcp.call_tool("wa_heartbeat", {"agent_id": self._config.agent_id})
+
+        pulled = self._mcp.call_tool(
+            "wa_pull_messages",
+            {"agent_id": self._config.agent_id, "limit": self._config.max_messages},
+        )
+
+        items = pulled.get("items") or []
+        processed = 0
+
+        for item in items:
+            if not isinstance(item, dict) or not item.get("message"):
+                continue
+
+            try:
+                self.process(item)
+                processed += 1
+            except Exception as exc:  # noqa: BLE001
+                logger.exception("Falló el procesamiento del trabajo %s", item.get("run_id"))
+                self._fail_safely(item, exc)
+
+        return processed
+
+    def process(self, item: dict[str, Any]) -> None:
+        run_id = int(item["run_id"])
+        message = item["message"]
+        conversation = item.get("conversation") or {}
+        mode = str(conversation.get("mode") or "commercial")
+
+        if mode == "commercial" and not conversation.get("within_service_window", True):
+            self._mcp.call_tool(
+                "wa_fail_run",
+                {
+                    "run_id": run_id,
+                    "error": "El cliente está fuera de la ventana de servicio de 24 h.",
+                    "retryable": False,
+                },
+            )
+            return
+
+        messages = self._build_messages(item, mode)
+        tools = build_openai_tools(self._mcp_tools, mode)
+        allowed = allowed_tools(mode)
+
+        started = time.monotonic()
+        tool_calls_used = 0
+        provider = ""
+        model = ""
+        tokens_in = 0
+        tokens_out = 0
+        cost = 0.0
+        final_text = ""
+
+        for _ in range(self._config.max_iterations):
+            result = self._router.chat(messages, tools, redactor=redact_messages)
+
+            provider = result.provider
+            model = result.completion.model
+            tokens_in += result.completion.prompt_tokens
+            tokens_out += result.completion.completion_tokens
+            cost += result.cost
+
+            if not result.completion.tool_calls:
+                final_text = result.completion.content
+                break
+
+            messages.append(
+                {
+                    "role": "assistant",
+                    "content": result.completion.content or "",
+                    "tool_calls": [
+                        {
+                            "id": tool_call.id,
+                            "type": "function",
+                            "function": {
+                                "name": tool_call.name,
+                                "arguments": json.dumps(tool_call.arguments, ensure_ascii=False),
+                            },
+                        }
+                        for tool_call in result.completion.tool_calls
+                    ],
+                }
+            )
+
+            for tool_call in result.completion.tool_calls:
+                if tool_calls_used >= self._config.max_tool_calls:
+                    tool_result: Any = {"error": "Se alcanzó el máximo de herramientas por trabajo."}
+                elif tool_call.name not in allowed:
+                    tool_result = {"error": f"Herramienta no permitida: {tool_call.name}"}
+                else:
+                    tool_result = self._execute_tool(tool_call.name, tool_call.arguments, run_id)
+
+                messages.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": tool_call.id,
+                        "content": serialize_tool_result(tool_result),
+                    }
+                )
+                tool_calls_used += 1
+
+            if tool_calls_used >= self._config.max_tool_calls:
+                final_text = result.completion.content
+                break
+
+        final_text = (final_text or "").strip()
+
+        if not final_text:
+            final_text = self._fallback_text(mode)
+
+        latency_ms = int((time.monotonic() - started) * 1000)
+
+        self._mcp.call_tool(
+            "wa_reply",
+            {"message_id": int(message["id"]), "body": final_text, "run_id": run_id},
+        )
+
+        self._mcp.call_tool("wa_mark_read", {"message_id": int(message["id"])})
+
+        self._mcp.call_tool(
+            "wa_complete_run",
+            {
+                "run_id": run_id,
+                "provider": provider or self._config.llm_primary,
+                "model": model or (self._config.ollama_model if provider == "ollama" else self._config.deepseek_model),
+                "tokens_in": tokens_in,
+                "tokens_out": tokens_out,
+                "cost": round(cost, 6),
+                "latency_ms": latency_ms,
+            },
+        )
+
+        logger.info(
+            "Atendido run=%s mode=%s provider=%s tools=%d latency=%dms",
+            run_id,
+            mode,
+            provider,
+            tool_calls_used,
+            latency_ms,
+        )
+
+    def _execute_tool(self, name: str, arguments: dict[str, Any], run_id: int) -> Any:
+        payload = dict(arguments or {})
+        payload["run_id"] = run_id
+
+        try:
+            return self._mcp.call_tool(name, payload)
+        except ToolError as exc:
+            return {"error": str(exc), "details": exc.details}
+        except McpError as exc:
+            return {"error": str(exc), "details": exc.details}
+
+    def _build_messages(self, item: dict[str, Any], mode: str) -> list[dict[str, Any]]:
+        contact = item.get("contact") or {}
+        conversation = item.get("conversation") or {}
+        memory = item.get("memory") or {}
+        current = item.get("message") or {}
+
+        system = system_prompt(mode)
+
+        if mode == "admin":
+            system += (
+                f"\n\nEstás hablando con el administrador principal: "
+                f"{contact.get('name') or 'Administrador'} ({contact.get('wa_id')})."
+            )
+        else:
+            system += (
+                f"\n\nCliente: {contact.get('name') or 'Cliente'} ({contact.get('wa_id')}). "
+                f"Modo: atención comercial."
+            )
+
+        memory_text = render_memory(memory)
+        if memory_text:
+            system += f"\n\n{memory_text}"
+
+        messages: list[dict[str, Any]] = [{"role": "system", "content": system}]
+
+        current_id = current.get("id")
+
+        for entry in item.get("history") or []:
+            if not isinstance(entry, dict) or entry.get("id") == current_id:
+                continue
+
+            role = "assistant" if entry.get("direction") == "outbound" else "user"
+            body = (entry.get("body") or "").strip() or f"[{entry.get('type') or 'mensaje'}]"
+            messages.append({"role": role, "content": body})
+
+        current_body = (current.get("body") or "").strip()
+        if not current_body:
+            media = current.get("media") or {}
+            media_type = media.get("type") if isinstance(media, dict) else None
+            current_body = f"[El cliente envió un mensaje de tipo {current.get('type') or media_type or 'desconocido'}]"
+
+        messages.append({"role": "user", "content": current_body})
+
+        return messages
+
+    def _fallback_text(self, mode: str) -> str:
+        if mode == "admin":
+            return "No pude completar la consulta en este momento. Intenta de nuevo en unos segundos."
+        return "¡Gracias por escribir a Brevare! En un momento te atendemos."
+
+    def _fail_safely(self, item: dict[str, Any], exc: Exception) -> None:
+        run_id = item.get("run_id")
+        if not run_id:
+            return
+
+        try:
+            self._mcp.call_tool(
+                "wa_fail_run",
+                {
+                    "run_id": int(run_id),
+                    "error": f"{exc.__class__.__name__}: {str(exc)[:500]}",
+                    "retryable": True,
+                },
+            )
+        except Exception:  # noqa: BLE001
+            logger.exception("No se pudo marcar como fallido el run %s", run_id)
