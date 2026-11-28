@@ -84,6 +84,9 @@ class AgentOrchestrator:
         if not prebuilt_text:
             prebuilt_text = self._prebuilt_payment_text(item, run_id, conversation_id)
 
+        if not prebuilt_text:
+            prebuilt_text = self._prebuilt_product_info(item, run_id, conversation_id, message_id, context)
+
         messages = self._build_messages(item, mode)
         messages.extend(extra_messages)
 
@@ -291,6 +294,73 @@ class AgentOrchestrator:
             )
 
         return "", [{"role": "system", "content": content}]
+
+    def _prebuilt_product_info(
+        self,
+        item: dict[str, Any],
+        run_id: int,
+        conversation_id: int,
+        message_id: int,
+        context: dict[str, Any],
+    ) -> str:
+        """Si piden información sin nombrar producto, muestra el limpiavidrios con foto y precio."""
+
+        body = ((item.get("message") or {}).get("body") or "").lower()
+
+        if not body:
+            return ""
+
+        keywords = (
+            "mas informacion", "más información", "mas info", "más info",
+            "informacion", "información", "detalles", "me interesa",
+            "que es", "qué es", "como funciona", "cómo funciona", "cuentame", "cuéntame",
+        )
+
+        if not any(keyword in body for keyword in keywords):
+            return ""
+
+        draft = self._safe_tool("order_draft_get", {"conversation_id": conversation_id}, run_id)
+
+        if isinstance(draft, dict) and draft.get("product_id"):
+            return ""
+
+        result = self._execute_tool(
+            "catalog_search",
+            {"query": "limpiavidrios"},
+            run_id,
+            conversation_id,
+            message_id,
+            context,
+        )
+
+        products = result if isinstance(result, list) else []
+
+        if not products or not isinstance(products[0], dict):
+            return ""
+
+        product = products[0]
+        name = product.get("name") or "Limpiavidrios Magnético Doble Cara"
+        price = product.get("price_range") or (
+            f"S/ {product.get('price')}" if product.get("price") is not None else None
+        )
+        stock = product.get("stock")
+
+        lines = [f"¡Claro! Te cuento sobre el *{name}*:"]
+
+        if price:
+            lines.append(f"Precio: {price}")
+
+        if stock is not None:
+            lines.append(f"Stock: {stock} unidades")
+
+        lines.extend([
+            "",
+            "Limpia ambos lados del vidrio a la vez, con cordón de seguridad. Ideal para ventanas altas o de difícil acceso.",
+            "",
+            "¿Te lo reservo? Dime cuántas unidades y a qué ciudad/provincia lo enviamos.",
+        ])
+
+        return "\n".join(lines)
 
     def _prebuilt_payment_text(
         self,

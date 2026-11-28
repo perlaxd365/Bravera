@@ -64,7 +64,7 @@ class OrderFlowTest extends TestCase
 
         $this->assertSame('Polo Brevare', $draft['product_name']);
         $this->assertSame(2, $draft['quantity']);
-        $this->assertSame(99.80, (float) $draft['total']);
+        $this->assertSame(89.82, (float) $draft['total']);
         $this->assertSame('Juan Pérez Gómez', $draft['customer_name']);
         $this->assertContains('agency', $draft['missing']);
         $this->assertFalse($draft['ready']);
@@ -98,7 +98,7 @@ class OrderFlowTest extends TestCase
         $this->assertNotNull($order);
         $this->assertSame('whatsapp', $order->source);
         $this->assertSame('paid', $order->payment_status->value);
-        $this->assertSame(99.80, (float) $order->total);
+        $this->assertSame(89.82, (float) $order->total);
         $this->assertNotNull($order->pickup_code);
         $this->assertStringContainsString('/ticket/', $result['ticket_url']);
         $this->assertStringContainsString($order->order_number, $result['ticket_text']);
@@ -108,7 +108,7 @@ class OrderFlowTest extends TestCase
             'gateway' => 'manual',
             'method' => 'yape',
             'status' => 'paid',
-            'amount' => 99.80,
+            'amount' => 89.82,
         ]);
 
         $this->assertDatabaseHas('supplier_variants', [

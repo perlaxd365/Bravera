@@ -112,13 +112,6 @@
                 </div>
             </div>
 
-            @if ($order->pickup_code)
-                <div class="pickup-code">
-                    <div class="label">Código de recojo</div>
-                    <div class="value">{{ $order->pickup_code }}</div>
-                </div>
-            @endif
-
             <table>
                 <thead>
                     <tr>

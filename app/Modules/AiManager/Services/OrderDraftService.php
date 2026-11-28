@@ -3,6 +3,7 @@
 namespace App\Modules\AiManager\Services;
 
 use App\Models\Product;
+use App\Models\ProductVariant;
 use App\Models\ShalomAgency;
 use App\Models\SupplierVariant;
 use App\Modules\AiManager\Models\AgentMemory;
@@ -92,6 +93,14 @@ class OrderDraftService
 
         $draft['phone'] = $conversation->contact?->wa_id;
         $draft['quantity'] = max((int) ($draft['quantity'] ?? 1), 1);
+
+        if (filled($draft['variant_id'] ?? null)) {
+            $variant = ProductVariant::query()->find((int) $draft['variant_id']);
+
+            if ($variant !== null) {
+                $draft['unit_price'] = round($variant->unitPriceForQuantity((int) $draft['quantity']), 2);
+            }
+        }
 
         if (filled($draft['product_id'] ?? null) && ! filled($draft['product_name'] ?? null)) {
             $product = Product::query()->find((int) $draft['product_id']);

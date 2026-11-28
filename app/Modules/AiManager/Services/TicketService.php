@@ -45,10 +45,6 @@ class TicketService
             $lines[] = 'DNI de recojo: '.$dni;
         }
 
-        if ($order->pickup_code) {
-            $lines[] = 'Código de recojo: '.$order->pickup_code;
-        }
-
         $lines[] = 'Pago: Yape/Plin por verificar';
         $lines[] = '';
         $lines[] = 'Ver ticket: '.$this->url($order);
