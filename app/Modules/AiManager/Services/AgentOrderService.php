@@ -97,7 +97,7 @@ class AgentOrderService
                 'user_id' => $user?->id,
                 'cart_id' => null,
                 'status' => OrderStatus::CONFIRMED,
-                'payment_status' => PaymentStatus::PAID,
+                'payment_status' => PaymentStatus::PENDING,
                 'payment_intent' => 'manual',
                 'subtotal' => $subtotal,
                 'shipping_total' => 0,
@@ -118,8 +118,8 @@ class AgentOrderService
                     'email' => null,
                 ],
                 'address_snapshot' => $this->pickupSnapshot($agency, $dni),
-                'notes' => 'Pedido por WhatsApp. Pago Yape/Plin pendiente de verificación manual.',
-                'paid_at' => now(),
+                'notes' => 'Etiquetas: por enviar / pago pendiente. Pedido por WhatsApp; el administrador verifica el pago Yape/Plin.',
+                'paid_at' => null,
             ]);
 
             OrderItem::create([
@@ -149,8 +149,8 @@ class AgentOrderService
                 'method' => 'yape',
                 'amount' => $subtotal,
                 'currency' => 'PEN',
-                'status' => PaymentStatus::PAID,
-                'paid_at' => now(),
+                'status' => PaymentStatus::PENDING,
+                'paid_at' => null,
                 'raw_response' => [
                     'source' => 'whatsapp',
                     'verification' => 'pending_admin',

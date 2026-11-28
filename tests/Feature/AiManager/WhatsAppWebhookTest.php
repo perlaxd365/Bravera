@@ -102,6 +102,23 @@ class WhatsAppWebhookTest extends TestCase
         $this->assertSame(ConversationMode::COMMERCIAL, $conversation->mode);
     }
 
+    public function test_no_crea_trabajo_para_un_contacto_personal(): void
+    {
+        WaContact::create([
+            'wa_id' => '51955555555',
+            'phone' => '51955555555',
+            'name' => 'Familiar',
+            'role' => ContactRole::CUSTOMER,
+            'is_authorized' => false,
+            'is_personal' => true,
+        ]);
+
+        $this->postSigned($this->payload(from: '51955555555', name: 'Familiar'))->assertOk();
+
+        $this->assertDatabaseCount('wa_messages', 1);
+        $this->assertDatabaseCount('agent_runs', 0);
+    }
+
     public function test_actualiza_el_estado_de_un_mensaje_saliente(): void
     {
         $contact = WaContact::create([

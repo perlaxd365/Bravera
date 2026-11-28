@@ -88,6 +88,15 @@ class AgentOrchestrator:
             prebuilt_text = self._prebuilt_product_info(item, run_id, conversation_id, message_id, context)
 
         if not prebuilt_text and self._config.ignore_personal and self._is_personal(item):
+            contact = item.get("contact") or {}
+
+            if not contact.get("is_admin"):
+                self._safe_tool(
+                    "wa_mark_personal",
+                    {"conversation_id": conversation_id, "personal": True},
+                    run_id,
+                )
+
             self._mcp.call_tool("wa_complete_run", {
                 "run_id": run_id,
                 "provider": "system",
@@ -318,28 +327,30 @@ class AgentOrchestrator:
 
         lower = body.lower()
 
-        business = (
-            "precio", "producto", "stock", "pedido", "compra", "comprar", "envio", "envío",
-            "shalom", "yape", "plin", "pago", "pagar", "ticket", "seguimiento", "cuanto",
-            "cuánto", "quiero", "necesito", "limpiavidrios", "magnetico", "magnético",
-            "hola", "buenas", "buenos dias", "buenos días", "buenas tardes", "buenas noches",
-            "gracias", "ok", "dale", "listo", "reserva", "unidad", "unidades", "promo",
-            "oferta", "catalogo", "catálogo", "cuenta", "cci", "bcp",
-        )
-
-        if any(keyword in lower for keyword in business):
-            return False
-
         personal = (
             "mama", "mamá", "papa", "papá", "hermano", "hermana", "hijo", "hija",
             "tia", "tía", "tio", "tío", "primo", "prima", "abuelo", "abuela",
-            "esposo", "esposa", "amor", "cariño", "cumpleaños", "politica", "política",
-            "religion", "religión", "futbol", "fútbol", "quien descubrio", "quién descubrió",
+            "esposo", "esposa", "amor", "mi amor", "te amo", "cariño", "corazón",
+            "bebe", "bebé", "mami", "papi", "familia", "amigo", "amiga",
+            "cumpleaños", "politica", "política", "religion", "religión",
+            "futbol", "fútbol", "quien descubrio", "quién descubrió",
             "descubrio america", "descubrió américa", "chiste", "broma",
+            "te extraño", "como estas", "cómo estás", "que haces", "qué haces",
         )
 
         if any(keyword in lower for keyword in personal):
             return True
+
+        business = (
+            "precio", "producto", "stock", "pedido", "compra", "comprar", "envio", "envío",
+            "shalom", "yape", "plin", "pago", "pagar", "ticket", "seguimiento",
+            "limpiavidrios", "magnetico", "magnético", "reserva", "unidad", "unidades",
+            "promo", "oferta", "catalogo", "catálogo", "cuenta", "cci", "bcp",
+            "cuesta", "cuestan",
+        )
+
+        if any(keyword in lower for keyword in business):
+            return False
 
         try:
             result = self._router.chat(
@@ -350,7 +361,7 @@ class AgentOrchestrator:
                             "Clasifica el mensaje como TIENDA o PERSONAL. Responde solo una palabra. "
                             "TIENDA = consultas sobre productos, precios, stock, pedidos, envíos, pagos, "
                             "compras o seguimiento. PERSONAL = familia, amigos, política, religión, "
-                            "chistes o temas cotidianos no relacionados con la tienda."
+                            "chistes, saludos sin intención de compra o temas cotidianos no relacionados con la tienda."
                         ),
                     },
                     {"role": "user", "content": body[:1200]},
@@ -507,7 +518,7 @@ class AgentOrchestrator:
         payload["run_id"] = run_id
 
         # El modelo no siempre conoce el conversation_id; lo inyecta el orquestador.
-        if name in {"order_draft_get", "order_draft_update", "payment_info", "order_create", "order_change_agency", "order_tracking"}:
+        if name in {"order_draft_get", "order_draft_update", "payment_info", "order_create", "order_change_agency", "order_tracking", "wa_mark_personal"}:
             payload["conversation_id"] = conversation_id
 
         if name == "wa_send_image":

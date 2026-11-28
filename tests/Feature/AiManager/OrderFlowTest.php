@@ -137,7 +137,10 @@ class OrderFlowTest extends TestCase
 
         $this->assertNotNull($order);
         $this->assertSame('whatsapp', $order->source);
-        $this->assertSame('paid', $order->payment_status->value);
+        $this->assertSame('pending', $order->payment_status->value);
+        $this->assertSame('confirmed', $order->status->value);
+        $this->assertStringContainsString('por enviar', (string) $order->notes);
+        $this->assertStringContainsString('pago pendiente', (string) $order->notes);
         $this->assertSame(89.82, (float) $order->total);
         $this->assertNotNull($order->pickup_code);
         $this->assertStringContainsString('/ticket/', $result['ticket_url']);
@@ -147,7 +150,7 @@ class OrderFlowTest extends TestCase
             'order_id' => $order->id,
             'gateway' => 'manual',
             'method' => 'yape',
-            'status' => 'paid',
+            'status' => 'pending',
             'amount' => 89.82,
         ]);
 

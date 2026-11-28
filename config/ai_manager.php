@@ -93,6 +93,15 @@ return [
         'max_tool_calls_per_run' => (int) env('AI_MANAGER_MAX_TOOL_CALLS', 12),
 
         /*
+        | Números de familia/amistad que el agente nunca debe procesar.
+        | Se pueden agregar también desde la tabla wa_contacts.is_personal.
+        */
+        'personal_numbers' => array_values(array_filter(array_map(
+            'trim',
+            explode(',', (string) env('AI_MANAGER_PERSONAL_NUMBERS', '')),
+        ))),
+
+        /*
         | Si el agente local no reclama el mensaje en este plazo, se envía una
         | respuesta de cortesía para no dejar al cliente en visto.
         */

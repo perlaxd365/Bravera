@@ -78,6 +78,10 @@ class InboxService
 
             $contact->update(['last_message_at' => $receivedAt]);
 
+            if ($contact->is_personal) {
+                return;
+            }
+
             AgentRun::firstOrCreate(
                 ['wa_message_id' => $stored->id],
                 ['status' => RunStatus::PENDING],
@@ -111,6 +115,12 @@ class InboxService
         if ($role === ContactRole::ADMIN && (! $contact->is_authorized || $contact->role !== ContactRole::ADMIN)) {
             $changes['role'] = ContactRole::ADMIN;
             $changes['is_authorized'] = true;
+        }
+
+        $personalNumbers = (array) config('ai_manager.agent.personal_numbers', []);
+
+        if (in_array($waId, $personalNumbers, true) && ! $contact->is_personal) {
+            $changes['is_personal'] = true;
         }
 
         if ($changes !== []) {

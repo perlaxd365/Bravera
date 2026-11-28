@@ -14,6 +14,7 @@ class WaContact extends Model
         'name',
         'role',
         'is_authorized',
+        'is_personal',
         'opt_in',
         'opt_out_at',
         'blocked_at',
@@ -25,6 +26,7 @@ class WaContact extends Model
         return [
             'role' => ContactRole::class,
             'is_authorized' => 'boolean',
+            'is_personal' => 'boolean',
             'opt_in' => 'boolean',
             'opt_out_at' => 'datetime',
             'blocked_at' => 'datetime',

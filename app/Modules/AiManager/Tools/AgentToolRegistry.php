@@ -206,6 +206,11 @@ class AgentToolRegistry
                 'conversation_id' => ['type' => 'integer', 'minimum' => 1],
                 'dni' => ['type' => 'string', 'pattern' => '^[0-9]{8}$'],
             ], ['conversation_id']),
+
+            $this->tool('wa_mark_personal', 'Marcar contacto personal', 'Marca un contacto como personal/familiar para que el agente no procese más sus mensajes.', self::ORDINARY, [
+                'conversation_id' => ['type' => 'integer', 'minimum' => 1],
+                'personal' => ['type' => 'boolean'],
+            ], ['conversation_id']),
         ];
     }
 
@@ -266,6 +271,7 @@ class AgentToolRegistry
                 'order_create' => $this->createOrder($arguments),
                 'order_change_agency' => $this->changeAgency($arguments),
                 'order_tracking' => $this->orderTracking($arguments),
+                'wa_mark_personal' => $this->markPersonal($arguments),
                 default => throw new McpToolException("La herramienta '{$name}' no existe."),
             };
 
@@ -787,6 +793,28 @@ class AgentToolRegistry
             'is_shipped' => $shipped,
             'tracking_url' => $trackingUrl,
             'message' => $message,
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $arguments
+     * @return array<string, mixed>
+     */
+    private function markPersonal(array $arguments): array
+    {
+        $conversation = WaConversation::query()->with('contact')->find($this->requireInt($arguments, 'conversation_id'));
+        $contact = $conversation?->contact;
+
+        if ($contact === null) {
+            throw new McpToolException('No se encontró el contacto de la conversación.');
+        }
+
+        $contact->update(['is_personal' => (bool) ($arguments['personal'] ?? true)]);
+
+        return [
+            'ok' => true,
+            'wa_id' => $contact->wa_id,
+            'is_personal' => $contact->is_personal,
         ];
     }
 
