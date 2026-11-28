@@ -30,6 +30,20 @@
         </div>
 
         <div>
+            <p class="px-3 pb-2 text-[11px] font-semibold uppercase tracking-wider text-gray-400">IA / WhatsApp</p>
+            <a href="{{ route('admin.ai.dashboard') }}"
+                class="flex items-center gap-2.5 rounded-xl px-3 py-2 text-sm font-medium transition {{ request()->routeIs('admin.ai.dashboard') ? 'bg-gray-100 text-gray-900' : 'text-gray-600 hover:bg-gray-50 hover:text-gray-900' }}">
+                <flux:icon name="sparkles" class="size-4.5 shrink-0" />
+                AI Manager
+            </a>
+            <a href="{{ route('admin.ai.conversations') }}"
+                class="flex items-center gap-2.5 rounded-xl px-3 py-2 text-sm font-medium transition {{ request()->routeIs('admin.ai.conversation*') ? 'bg-gray-100 text-gray-900' : 'text-gray-600 hover:bg-gray-50 hover:text-gray-900' }}">
+                <flux:icon name="chat-bubble-left-right" class="size-4.5 shrink-0" />
+                Conversaciones IA
+            </a>
+        </div>
+
+        <div>
             <p class="px-3 pb-2 text-[11px] font-semibold uppercase tracking-wider text-gray-400">Catálogo</p>
             <a href="{{ route('admin.catalog.categories.index') }}"
                 class="flex items-center gap-2.5 rounded-xl px-3 py-2 text-sm font-medium transition {{ request()->routeIs('admin.catalog.categories.*') ? 'bg-gray-100 text-gray-900' : 'text-gray-600 hover:bg-gray-50 hover:text-gray-900' }}">

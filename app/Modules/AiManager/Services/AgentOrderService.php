@@ -240,6 +240,33 @@ class AgentOrderService
         ];
     }
 
+    /**
+     * Aprueba el pago pendiente de un pedido creado por WhatsApp.
+     */
+    public function approvePayment(Order $order): Order
+    {
+        DB::transaction(function () use ($order): void {
+            $payment = $order->payments()
+                ->where('status', PaymentStatus::PENDING->value)
+                ->latest('id')
+                ->first();
+
+            if ($payment !== null) {
+                $payment->update([
+                    'status' => PaymentStatus::PAID,
+                    'paid_at' => now(),
+                ]);
+            }
+
+            $order->update([
+                'payment_status' => PaymentStatus::PAID,
+                'paid_at' => now(),
+            ]);
+        });
+
+        return $order->fresh(['payments']);
+    }
+
     private function guestUser(string $phone, string $name): ?User
     {
         if ($phone === '') {

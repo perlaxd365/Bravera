@@ -23,6 +23,7 @@ ADMIN_TOOLS = {
     "order_create",
     "order_change_agency",
     "order_tracking",
+    "wa_request_handoff",
     "wa_conversations_list",
     "memory_get",
     "memory_put",
@@ -40,6 +41,7 @@ COMMERCIAL_TOOLS = {
     "order_create",
     "order_change_agency",
     "order_tracking",
+    "wa_request_handoff",
     "memory_get",
     "memory_put",
 }

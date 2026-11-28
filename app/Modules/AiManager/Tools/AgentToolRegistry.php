@@ -211,6 +211,11 @@ class AgentToolRegistry
                 'conversation_id' => ['type' => 'integer', 'minimum' => 1],
                 'personal' => ['type' => 'boolean'],
             ], ['conversation_id']),
+
+            $this->tool('wa_request_handoff', 'Derivar a un asesor', 'Pausa el bot y avisa al administrador para que un asesor humano atienda la conversación.', self::ORDINARY, [
+                'conversation_id' => ['type' => 'integer', 'minimum' => 1],
+                'reason' => ['type' => 'string', 'maxLength' => 500],
+            ], ['conversation_id']),
         ];
     }
 
@@ -272,6 +277,7 @@ class AgentToolRegistry
                 'order_change_agency' => $this->changeAgency($arguments),
                 'order_tracking' => $this->orderTracking($arguments),
                 'wa_mark_personal' => $this->markPersonal($arguments),
+                'wa_request_handoff' => $this->requestHandoff($arguments),
                 default => throw new McpToolException("La herramienta '{$name}' no existe."),
             };
 
@@ -815,6 +821,42 @@ class AgentToolRegistry
             'ok' => true,
             'wa_id' => $contact->wa_id,
             'is_personal' => $contact->is_personal,
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $arguments
+     * @return array<string, mixed>
+     */
+    private function requestHandoff(array $arguments): array
+    {
+        $conversation = WaConversation::query()->with('contact')->find($this->requireInt($arguments, 'conversation_id'));
+
+        if ($conversation === null) {
+            throw new McpToolException('No se encontró la conversación.');
+        }
+
+        $reason = (string) ($arguments['reason'] ?? 'El cliente necesita atención humana.');
+
+        $conversation->update([
+            'status' => 'handoff',
+            'handoff_at' => now(),
+        ]);
+
+        $this->notifier->handoff($conversation, $reason);
+        $this->audit->record(
+            (string) ($conversation->contact?->wa_id ?? 'agent'),
+            'conversation.handoff',
+            'wa_conversation',
+            (string) $conversation->id,
+            null,
+            ['reason' => $reason],
+        );
+
+        return [
+            'handoff' => true,
+            'status' => 'handoff',
+            'message' => 'Listo, te paso con un asesor. En breve te escribirá por aquí.',
         ];
     }
 

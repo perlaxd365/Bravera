@@ -203,6 +203,19 @@ return [
     |--------------------------------------------------------------------------
     */
 
+    /*
+    |--------------------------------------------------------------------------
+    | Campaña activa (para el panel de métricas)
+    |--------------------------------------------------------------------------
+    */
+
+    'campaign' => [
+        'product_id' => (int) env('AI_MANAGER_CAMPAIGN_PRODUCT_ID', 98),
+        'slug' => env('AI_MANAGER_CAMPAIGN_SLUG', 'limpiavidrios-magnetico-doble-cara-cordon-seguridad'),
+        'name' => env('AI_MANAGER_CAMPAIGN_NAME', 'Limpiavidrios Magnético Doble Cara'),
+        'keyword' => env('AI_MANAGER_CAMPAIGN_KEYWORD', 'limpiavidrios'),
+    ],
+
     'orders' => [
         'source' => 'whatsapp',
         'ticket_days' => (int) env('AI_MANAGER_TICKET_DAYS', 30),

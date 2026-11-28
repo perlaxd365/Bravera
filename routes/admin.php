@@ -1,5 +1,10 @@
 <?php
 
+use App\Http\Controllers\Admin\AiMediaController;
+use App\Http\Controllers\Admin\OrderItemImageController;
+use App\Livewire\Admin\AiManager\Conversations as AiConversations;
+use App\Livewire\Admin\AiManager\ConversationShow as AiConversationShow;
+use App\Livewire\Admin\AiManager\Dashboard as AiDashboard;
 use App\Livewire\Admin\Catalog\Attributes\Index as AttributeIndex;
 use App\Livewire\Admin\Catalog\AttributeValues\Index as AttributeValueIndex;
 use App\Livewire\Admin\Catalog\Brands\Index as BrandIndex;
@@ -12,6 +17,7 @@ use App\Livewire\Admin\Dashboard\Index as DashboardIndex;
 use App\Livewire\Admin\Discounts\Coupons\Index as CouponIndex;
 use App\Livewire\Admin\Dropshipping\Orders\Index as SupplierOrderIndex;
 use App\Livewire\Admin\Orders\Index as OrderIndex;
+use App\Livewire\Admin\Orders\Internal\Create as InternalOrderCreate;
 use App\Livewire\Admin\Orders\Show as OrderShow;
 use App\Livewire\Admin\Points\Index as PointsIndex;
 use App\Livewire\Admin\Refunds\Index as RefundIndex;
@@ -20,6 +26,7 @@ use App\Livewire\Admin\Settings\Index as SettingsIndex;
 use App\Livewire\Admin\Settings\Integrations as SettingsIntegrations;
 use App\Livewire\Admin\Shipping\Rates\Index as ShippingRateIndex;
 use App\Livewire\Admin\Shipping\Zones\Index as ShippingZoneIndex;
+use App\Models\Order;
 use Illuminate\Support\Facades\Route;
 
 Route::middleware(['auth', 'verified'])->group(function () {
@@ -44,6 +51,19 @@ Route::middleware(['auth', 'verified'])->group(function () {
 
     /*
     |--------------------------------------------------------------------------
+    | AI Manager (WhatsApp)
+    |--------------------------------------------------------------------------
+    */
+
+    Route::prefix('ai')->name('ai.')->group(function () {
+        Route::get('/', AiDashboard::class)->name('dashboard');
+        Route::get('/conversaciones', AiConversations::class)->name('conversations');
+        Route::get('/conversaciones/{conversation}', AiConversationShow::class)->name('conversation');
+        Route::get('/media/{message}', AiMediaController::class)->name('media');
+    });
+
+    /*
+    |--------------------------------------------------------------------------
     | Ventas
     |--------------------------------------------------------------------------
     */
@@ -52,6 +72,18 @@ Route::middleware(['auth', 'verified'])->group(function () {
 
         Route::get('/', OrderIndex::class)
             ->name('index');
+
+        Route::get('/interno/crear', InternalOrderCreate::class)
+            ->name('internal.create');
+
+        Route::get('/{order}/items/{item}/image', OrderItemImageController::class)
+            ->name('item-image');
+
+        Route::get('/{order}/ticket', function (Order $order) {
+            return view('admin.orders.ticket', [
+                'order' => $order->load(['items', 'payments']),
+            ]);
+        })->name('ticket');
 
         Route::get('/{order}', OrderShow::class)
             ->name('show');

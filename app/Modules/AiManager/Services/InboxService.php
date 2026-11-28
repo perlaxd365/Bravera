@@ -78,7 +78,7 @@ class InboxService
 
             $contact->update(['last_message_at' => $receivedAt]);
 
-            if ($contact->is_personal) {
+            if ($contact->is_personal || in_array($conversation->status, ['handoff', 'closed'], true)) {
                 return;
             }
 

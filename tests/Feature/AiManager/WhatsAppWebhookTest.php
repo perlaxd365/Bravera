@@ -102,6 +102,29 @@ class WhatsAppWebhookTest extends TestCase
         $this->assertSame(ConversationMode::COMMERCIAL, $conversation->mode);
     }
 
+    public function test_no_procesa_mensajes_en_handoff(): void
+    {
+        $contact = WaContact::create([
+            'wa_id' => '51988888888',
+            'phone' => '51988888888',
+            'name' => 'Cliente',
+            'role' => ContactRole::CUSTOMER,
+            'is_authorized' => false,
+        ]);
+
+        WaConversation::create([
+            'wa_contact_id' => $contact->id,
+            'mode' => ConversationMode::COMMERCIAL,
+            'status' => 'handoff',
+            'handoff_at' => now(),
+        ]);
+
+        $this->postSigned($this->payload(from: '51988888888', name: 'Cliente'))->assertOk();
+
+        $this->assertDatabaseCount('wa_messages', 1);
+        $this->assertDatabaseCount('agent_runs', 0);
+    }
+
     public function test_no_crea_trabajo_para_un_contacto_personal(): void
     {
         WaContact::create([

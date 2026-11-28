@@ -325,6 +325,22 @@ class AgentToolsTest extends TestCase
         $this->assertStringContainsString('DNI', $result['message']);
     }
 
+    public function test_deriva_la_conversacion_a_un_asesor(): void
+    {
+        config()->set('ai_manager.dry_run', true);
+
+        $conversation = $this->conversation();
+
+        $result = $this->tools()->call('wa_request_handoff', [
+            'conversation_id' => $conversation->id,
+            'reason' => 'El cliente pidió un asesor',
+        ]);
+
+        $this->assertTrue($result['handoff']);
+        $this->assertSame('handoff', $conversation->fresh()->status);
+        $this->assertNotNull($conversation->fresh()->handoff_at);
+    }
+
     public function test_envia_una_imagen_de_producto(): void
     {
         Http::fake([
