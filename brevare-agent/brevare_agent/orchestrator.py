@@ -91,9 +91,14 @@ class AgentOrchestrator:
             contact = item.get("contact") or {}
             tracking = self._safe_tool("order_tracking", {"conversation_id": conversation_id}, run_id)
             is_buyer = isinstance(tracking, dict) and bool(tracking.get("found"))
+            draft = self._safe_tool("order_draft_get", {"conversation_id": conversation_id}, run_id)
+            has_active_draft = isinstance(draft, dict) and bool(draft.get("product_id"))
 
-            if is_buyer:
-                logger.info("Contacto comprador: se responde aunque el mensaje parezca personal. run=%s", run_id)
+            if is_buyer or has_active_draft:
+                logger.info(
+                    "Contacto con compra/borrador activo: se responde aunque el mensaje parezca personal. run=%s",
+                    run_id,
+                )
             else:
                 if not contact.get("is_admin"):
                     self._safe_tool(
@@ -351,7 +356,8 @@ class AgentOrchestrator:
             "shalom", "yape", "plin", "pago", "pagar", "ticket", "seguimiento",
             "limpiavidrios", "magnetico", "magnético", "reserva", "unidad", "unidades",
             "promo", "oferta", "catalogo", "catálogo", "cuenta", "cci", "bcp",
-            "cuesta", "cuestan",
+            "cuesta", "cuestan", "agencia", "sucursal", "recojo", "recoger",
+            "miraflores", "avenida", "terminal", "mall", "jiron", "jirón",
         )
 
         if any(keyword in lower for keyword in business):
