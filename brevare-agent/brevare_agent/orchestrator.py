@@ -89,25 +89,30 @@ class AgentOrchestrator:
 
         if not prebuilt_text and self._config.ignore_personal and self._is_personal(item):
             contact = item.get("contact") or {}
+            tracking = self._safe_tool("order_tracking", {"conversation_id": conversation_id}, run_id)
+            is_buyer = isinstance(tracking, dict) and bool(tracking.get("found"))
 
-            if not contact.get("is_admin"):
-                self._safe_tool(
-                    "wa_mark_personal",
-                    {"conversation_id": conversation_id, "personal": True},
-                    run_id,
-                )
+            if is_buyer:
+                logger.info("Contacto comprador: se responde aunque el mensaje parezca personal. run=%s", run_id)
+            else:
+                if not contact.get("is_admin"):
+                    self._safe_tool(
+                        "wa_mark_personal",
+                        {"conversation_id": conversation_id, "personal": True},
+                        run_id,
+                    )
 
-            self._mcp.call_tool("wa_complete_run", {
-                "run_id": run_id,
-                "provider": "system",
-                "model": "",
-                "tokens_in": 0,
-                "tokens_out": 0,
-                "cost": 0,
-                "latency_ms": 0,
-            })
-            logger.info("Mensaje personal ignorado run=%s", run_id)
-            return
+                self._mcp.call_tool("wa_complete_run", {
+                    "run_id": run_id,
+                    "provider": "system",
+                    "model": "",
+                    "tokens_in": 0,
+                    "tokens_out": 0,
+                    "cost": 0,
+                    "latency_ms": 0,
+                })
+                logger.info("Mensaje personal ignorado run=%s", run_id)
+                return
 
         messages = self._build_messages(item, mode)
         messages.extend(extra_messages)

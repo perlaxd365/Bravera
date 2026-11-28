@@ -815,7 +815,30 @@ class AgentToolRegistry
             throw new McpToolException('No se encontró el contacto de la conversación.');
         }
 
-        $contact->update(['is_personal' => (bool) ($arguments['personal'] ?? true)]);
+        $personal = (bool) ($arguments['personal'] ?? true);
+        $lastNine = substr((string) $contact->wa_id, -9);
+
+        $hasOrder = Order::query()
+            ->where(function ($query) use ($contact, $lastNine) {
+                $query->where('customer_snapshot->phone', $contact->wa_id);
+
+                if (strlen($lastNine) === 9) {
+                    $query->orWhere('customer_snapshot->phone', 'like', '%'.$lastNine.'%');
+                }
+            })
+            ->exists();
+
+        if ($personal && $hasOrder) {
+            return [
+                'ok' => false,
+                'reason' => 'buyer',
+                'wa_id' => $contact->wa_id,
+                'is_personal' => $contact->is_personal,
+                'message' => 'Este contacto ya compró; no se marca como personal.',
+            ];
+        }
+
+        $contact->update(['is_personal' => $personal]);
 
         return [
             'ok' => true,

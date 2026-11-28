@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Models\Order;
 use App\Modules\AiManager\Models\WaContact;
 use Illuminate\Console\Command;
 
@@ -13,6 +14,7 @@ class AiPersonal extends Command
     protected $signature = 'ai:personal
         {wa_id? : Número del contacto (con o sin +)}
         {--remove : Quitar de la lista personal}
+        {--force : Marcar personal aunque el contacto haya comprado}
         {--list : Listar los contactos personales}';
 
     protected $description = 'Lista o marca contactos como personales para que el agente no responda.';
@@ -54,6 +56,26 @@ class AiPersonal extends Command
         }
 
         $personal = ! $this->option('remove');
+
+        if ($personal && ! $this->option('force')) {
+            $lastNine = substr((string) $contact->wa_id, -9);
+
+            $hasOrder = Order::query()
+                ->where(function ($query) use ($contact, $lastNine) {
+                    $query->where('customer_snapshot->phone', $contact->wa_id);
+
+                    if (strlen($lastNine) === 9) {
+                        $query->orWhere('customer_snapshot->phone', 'like', '%'.$lastNine.'%');
+                    }
+                })
+                ->exists();
+
+            if ($hasOrder) {
+                $this->warn('El contacto '.$waId.' ya compró. No se marca como personal (usa --force si es necesario).');
+
+                return self::FAILURE;
+            }
+        }
 
         $contact->update(['is_personal' => $personal]);
 
