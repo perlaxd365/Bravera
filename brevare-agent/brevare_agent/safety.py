@@ -22,6 +22,7 @@ ADMIN_TOOLS = {
     "payment_info",
     "order_create",
     "order_change_agency",
+    "order_tracking",
     "wa_conversations_list",
     "memory_get",
     "memory_put",
@@ -38,6 +39,7 @@ COMMERCIAL_TOOLS = {
     "payment_info",
     "order_create",
     "order_change_agency",
+    "order_tracking",
     "memory_get",
     "memory_put",
 }

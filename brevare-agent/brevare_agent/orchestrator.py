@@ -507,7 +507,7 @@ class AgentOrchestrator:
         payload["run_id"] = run_id
 
         # El modelo no siempre conoce el conversation_id; lo inyecta el orquestador.
-        if name in {"order_draft_get", "order_draft_update", "payment_info", "order_create", "order_change_agency"}:
+        if name in {"order_draft_get", "order_draft_update", "payment_info", "order_create", "order_change_agency", "order_tracking"}:
             payload["conversation_id"] = conversation_id
 
         if name == "wa_send_image":

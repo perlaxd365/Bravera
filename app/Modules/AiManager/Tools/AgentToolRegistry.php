@@ -2,6 +2,8 @@
 
 namespace App\Modules\AiManager\Tools;
 
+use App\Enums\OrderStatus;
+use App\Models\Order;
 use App\Modules\AiManager\Enums\RunStatus;
 use App\Modules\AiManager\Enums\ToolRisk;
 use App\Modules\AiManager\Models\AgentRun;
@@ -199,6 +201,11 @@ class AgentToolRegistry
                 'conversation_id' => ['type' => 'integer', 'minimum' => 1],
                 'agency_id' => ['type' => 'integer', 'minimum' => 1],
             ], ['conversation_id', 'agency_id']),
+
+            $this->tool('order_tracking', 'Estado y seguimiento del pedido', 'Busca el último pedido del cliente por su teléfono o DNI y devuelve su estado y la URL de seguimiento.', self::READ, [
+                'conversation_id' => ['type' => 'integer', 'minimum' => 1],
+                'dni' => ['type' => 'string', 'pattern' => '^[0-9]{8}$'],
+            ], ['conversation_id']),
         ];
     }
 
@@ -258,6 +265,7 @@ class AgentToolRegistry
                 'payment_info' => $this->paymentInfo($arguments),
                 'order_create' => $this->createOrder($arguments),
                 'order_change_agency' => $this->changeAgency($arguments),
+                'order_tracking' => $this->orderTracking($arguments),
                 default => throw new McpToolException("La herramienta '{$name}' no existe."),
             };
 
@@ -703,6 +711,82 @@ class AgentToolRegistry
             'order_number' => $result['order']->order_number,
             'ticket_text' => $result['ticket_text'],
             'ticket_url' => $result['ticket_url'],
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $arguments
+     * @return array<string, mixed>
+     */
+    private function orderTracking(array $arguments): array
+    {
+        $conversationId = $this->requireInt($arguments, 'conversation_id');
+        $conversation = WaConversation::query()->with('contact')->find($conversationId);
+
+        if ($conversation === null) {
+            throw new McpToolException('No se encontró la conversación.');
+        }
+
+        $phone = (string) ($conversation->contact?->wa_id ?? '');
+        $draft = $this->drafts->get($conversationId);
+        $dni = preg_replace('/\D+/', '', (string) ($arguments['dni'] ?? $draft['dni'] ?? '')) ?? '';
+
+        $query = Order::query()
+            ->whereNotIn('status', [OrderStatus::CANCELLED->value, OrderStatus::REFUNDED->value]);
+
+        if ($phone !== '') {
+            $lastNine = substr($phone, -9);
+
+            $query->where(function ($inner) use ($phone, $lastNine) {
+                $inner->where('customer_snapshot->phone', $phone);
+
+                if (strlen($lastNine) === 9) {
+                    $inner->orWhere('customer_snapshot->phone', 'like', '%'.$lastNine.'%');
+                }
+            });
+        }
+
+        $order = (clone $query)->latest('created_at')->first();
+
+        if ($order === null && strlen($dni) === 8) {
+            $order = Order::query()
+                ->whereNotIn('status', [OrderStatus::CANCELLED->value, OrderStatus::REFUNDED->value])
+                ->where(function ($inner) use ($dni) {
+                    $inner->where('customer_snapshot->dni', $dni)
+                        ->orWhere('address_snapshot->pickup_dni', $dni);
+                })
+                ->latest('created_at')
+                ->first();
+        }
+
+        if ($order === null) {
+            return [
+                'found' => false,
+                'message' => 'No encontré un pedido reciente con tu número. ¿Me pasas tu DNI o número de pedido?',
+            ];
+        }
+
+        $trackingUrl = route('store.tracking');
+        $shipped = in_array($order->status, [
+            OrderStatus::SHIPPED,
+            OrderStatus::DELIVERED,
+            OrderStatus::COMPLETED,
+        ], true);
+
+        $message = match ($order->status) {
+            OrderStatus::SHIPPED => 'Tu pedido ya está en camino. Puedes ver el seguimiento en '.$trackingUrl.' ingresando tu DNI.',
+            OrderStatus::DELIVERED, OrderStatus::COMPLETED => 'Tu pedido ya llegó a la agencia Shalom. Puedes ver el detalle en '.$trackingUrl.' ingresando tu DNI.',
+            default => 'Tu pedido está en despacho y empaquetándose. Te avisaremos cuando esté en camino a la agencia Shalom.',
+        };
+
+        return [
+            'found' => true,
+            'order_number' => $order->order_number,
+            'status' => $order->status->value,
+            'status_label' => $order->status->label(),
+            'is_shipped' => $shipped,
+            'tracking_url' => $trackingUrl,
+            'message' => $message,
         ];
     }
 

@@ -258,6 +258,71 @@ class AgentToolsTest extends TestCase
         ]);
     }
 
+    public function test_estado_del_pedido_en_despacho(): void
+    {
+        $conversation = $this->conversation();
+
+        Order::create([
+            'order_number' => 'TRACK-DESPACHO',
+            'user_id' => null,
+            'status' => OrderStatus::CONFIRMED,
+            'payment_status' => PaymentStatus::PAID,
+            'subtotal' => 22.90,
+            'total' => 22.90,
+            'customer_snapshot' => ['name' => 'Cliente', 'phone' => '51988888888'],
+        ]);
+
+        $result = $this->tools()->call('order_tracking', ['conversation_id' => $conversation->id]);
+
+        $this->assertTrue($result['found']);
+        $this->assertFalse($result['is_shipped']);
+        $this->assertSame('TRACK-DESPACHO', $result['order_number']);
+        $this->assertStringContainsString('despacho', $result['message']);
+    }
+
+    public function test_estado_del_pedido_encuentra_telefono_local_de_panel(): void
+    {
+        $conversation = $this->conversation();
+
+        Order::create([
+            'order_number' => 'TRACK-LOCAL',
+            'user_id' => null,
+            'status' => OrderStatus::PROCESSING,
+            'payment_status' => PaymentStatus::PAID,
+            'subtotal' => 22.90,
+            'total' => 22.90,
+            'customer_snapshot' => ['name' => 'Cliente', 'phone' => '988888888'],
+        ]);
+
+        $result = $this->tools()->call('order_tracking', ['conversation_id' => $conversation->id]);
+
+        $this->assertTrue($result['found']);
+        $this->assertSame('TRACK-LOCAL', $result['order_number']);
+        $this->assertFalse($result['is_shipped']);
+    }
+
+    public function test_estado_del_pedido_enviado_muestra_url_de_seguimiento(): void
+    {
+        $conversation = $this->conversation();
+
+        Order::create([
+            'order_number' => 'TRACK-ENVIADO',
+            'user_id' => null,
+            'status' => OrderStatus::SHIPPED,
+            'payment_status' => PaymentStatus::PAID,
+            'subtotal' => 22.90,
+            'total' => 22.90,
+            'customer_snapshot' => ['name' => 'Cliente', 'phone' => '51988888888'],
+        ]);
+
+        $result = $this->tools()->call('order_tracking', ['conversation_id' => $conversation->id]);
+
+        $this->assertTrue($result['found']);
+        $this->assertTrue($result['is_shipped']);
+        $this->assertStringContainsString('seguimiento', $result['message']);
+        $this->assertStringContainsString('DNI', $result['message']);
+    }
+
     public function test_envia_una_imagen_de_producto(): void
     {
         Http::fake([
