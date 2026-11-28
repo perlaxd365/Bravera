@@ -24,20 +24,55 @@ class InboxLeaseService
     {
         $limit = min(max($limit, 1), 20);
         $leaseSeconds = max((int) config('ai_manager.agent.lease_seconds', 180), 30);
+        $waitSeconds = max((int) config('ai_manager.agent.batch_wait_seconds', 8), 0);
 
-        $runs = DB::transaction(function () use ($agentId, $limit, $leaseSeconds): Collection {
+        $runs = DB::transaction(function () use ($agentId, $limit, $leaseSeconds, $waitSeconds): Collection {
             $now = now();
 
-            $runs = AgentRun::query()
+            $eligible = AgentRun::query()
                 ->where('status', RunStatus::PENDING->value)
                 ->where(function ($query) use ($now) {
                     $query->whereNull('lease_until')
                         ->orWhere('lease_until', '<=', $now);
                 })
-                ->orderBy('id')
-                ->limit($limit)
+                ->where('created_at', '<=', $now->copy()->subSeconds($waitSeconds))
+                ->orderByDesc('id')
+                ->limit($limit * 10)
                 ->lockForUpdate()
+                ->with('message')
                 ->get();
+
+            $selected = [];
+
+            foreach ($eligible as $run) {
+                $conversationId = $run->message?->wa_conversation_id;
+
+                if ($conversationId === null) {
+                    continue;
+                }
+
+                $newerPending = AgentRun::query()
+                    ->where('status', RunStatus::PENDING->value)
+                    ->where('id', '>', $run->id)
+                    ->whereHas('message', fn ($query) => $query->where('wa_conversation_id', $conversationId))
+                    ->exists();
+
+                if ($newerPending || isset($selected[$conversationId])) {
+                    $run->update([
+                        'status' => RunStatus::SKIPPED,
+                        'error' => 'Agrupado en el mensaje más reciente de la conversación.',
+                        'lease_owner' => null,
+                        'lease_until' => null,
+                        'finished_at' => $now,
+                    ]);
+
+                    continue;
+                }
+
+                $selected[$conversationId] = $run;
+            }
+
+            $runs = collect($selected)->take($limit)->values();
 
             foreach ($runs as $run) {
                 $run->update([

@@ -634,6 +634,8 @@ class AgentToolRegistry
             $lines[] = 'Monto a pagar: '.$draft['total_formatted'];
         }
 
+        $lines[] = '🚚 Envío por Shalom: se paga al recoger (S/ 7 a S/ 10 máx.)';
+
         return [
             'bank' => $payment['bank'] ?? null,
             'account_type' => $payment['account_type'] ?? null,

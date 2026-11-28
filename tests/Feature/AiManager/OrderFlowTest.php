@@ -70,6 +70,46 @@ class OrderFlowTest extends TestCase
         $this->assertFalse($draft['ready']);
     }
 
+    public function test_dos_limpiavidrios_cuestan_43(): void
+    {
+        [$conversation] = $this->seedProductAndConversation();
+
+        $category = Category::create([
+            'name' => 'Limpieza',
+            'slug' => 'limpieza-flow-test',
+            'path' => 'limpieza-flow-test',
+            'is_visible' => true,
+        ]);
+
+        $product = Product::create([
+            'category_id' => $category->id,
+            'name' => 'Limpiavidrios Magnético Doble Cara',
+            'slug' => 'limpiavidrios-magnetico-doble-cara-cordon-seguridad',
+            'short_description' => 'Limpiavidrios de prueba',
+            'status' => true,
+            'is_visible' => true,
+        ]);
+
+        ProductVariant::create([
+            'product_id' => $product->id,
+            'sku' => 'LIMPIA-43',
+            'sale_price' => 22.90,
+            'cost_price' => 10,
+            'is_active' => true,
+            'is_default' => true,
+        ]);
+
+        $draft = app(OrderDraftService::class)->update($conversation->id, [
+            'product' => 'limpiavidrios',
+            'quantity' => 2,
+            'dni' => '12345678',
+            'customer_name' => 'Cliente Prueba',
+        ]);
+
+        $this->assertSame(21.50, (float) $draft['unit_price']);
+        $this->assertSame(43.0, (float) $draft['total']);
+    }
+
     public function test_crea_pedido_sin_afectar_stock_y_devuelve_ticket(): void
     {
         [$conversation, $agency] = $this->seedProductAndConversation();
@@ -201,6 +241,8 @@ class OrderFlowTest extends TestCase
         $this->assertStringContainsString('902 517 849', $info['message']);
         $this->assertStringContainsString('César Baca', $info['message']);
         $this->assertStringContainsString('Monto a pagar: S/ 49.90', $info['message']);
+        $this->assertStringContainsString('Envío por Shalom', $info['message']);
+        $this->assertStringContainsString('S/ 7 a S/ 10', $info['message']);
     }
 
     public function test_el_ticket_publico_funciona_con_url_firmada(): void

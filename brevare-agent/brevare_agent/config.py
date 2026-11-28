@@ -36,6 +36,7 @@ class Config:
     max_messages: int
     max_tool_calls: int
     max_iterations: int
+    ignore_personal: bool
     llm_primary: str
     ollama_base_url: str
     ollama_model: str
@@ -64,6 +65,7 @@ class Config:
             max_messages=min(max(_int(os.getenv("AGENT_MAX_MESSAGES"), 5), 1), 20),
             max_tool_calls=max(_int(os.getenv("AGENT_MAX_TOOL_CALLS"), 12), 1),
             max_iterations=max(_int(os.getenv("AGENT_MAX_ITERATIONS"), 8), 1),
+            ignore_personal=_bool(os.getenv("IGNORE_PERSONAL"), True),
             llm_primary=os.getenv("LLM_PRIMARY", "ollama").strip().lower() or "ollama",
             ollama_base_url=os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434/v1").rstrip("/"),
             ollama_model=os.getenv("OLLAMA_MODEL", "qwen2.5:7b-instruct").strip(),

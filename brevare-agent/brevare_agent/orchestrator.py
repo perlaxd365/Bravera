@@ -87,6 +87,19 @@ class AgentOrchestrator:
         if not prebuilt_text:
             prebuilt_text = self._prebuilt_product_info(item, run_id, conversation_id, message_id, context)
 
+        if not prebuilt_text and self._config.ignore_personal and self._is_personal(item):
+            self._mcp.call_tool("wa_complete_run", {
+                "run_id": run_id,
+                "provider": "system",
+                "model": "",
+                "tokens_in": 0,
+                "tokens_out": 0,
+                "cost": 0,
+                "latency_ms": 0,
+            })
+            logger.info("Mensaje personal ignorado run=%s", run_id)
+            return
+
         messages = self._build_messages(item, mode)
         messages.extend(extra_messages)
 
@@ -295,6 +308,62 @@ class AgentOrchestrator:
 
         return "", [{"role": "system", "content": content}]
 
+    def _is_personal(self, item: dict[str, Any]) -> bool:
+        """Detecta mensajes personales/familiares para no responderlos."""
+
+        body = ((item.get("message") or {}).get("body") or "").strip()
+
+        if not body:
+            return False
+
+        lower = body.lower()
+
+        business = (
+            "precio", "producto", "stock", "pedido", "compra", "comprar", "envio", "envío",
+            "shalom", "yape", "plin", "pago", "pagar", "ticket", "seguimiento", "cuanto",
+            "cuánto", "quiero", "necesito", "limpiavidrios", "magnetico", "magnético",
+            "hola", "buenas", "buenos dias", "buenos días", "buenas tardes", "buenas noches",
+            "gracias", "ok", "dale", "listo", "reserva", "unidad", "unidades", "promo",
+            "oferta", "catalogo", "catálogo", "cuenta", "cci", "bcp",
+        )
+
+        if any(keyword in lower for keyword in business):
+            return False
+
+        personal = (
+            "mama", "mamá", "papa", "papá", "hermano", "hermana", "hijo", "hija",
+            "tia", "tía", "tio", "tío", "primo", "prima", "abuelo", "abuela",
+            "esposo", "esposa", "amor", "cariño", "cumpleaños", "politica", "política",
+            "religion", "religión", "futbol", "fútbol", "quien descubrio", "quién descubrió",
+            "descubrio america", "descubrió américa", "chiste", "broma",
+        )
+
+        if any(keyword in lower for keyword in personal):
+            return True
+
+        try:
+            result = self._router.chat(
+                [
+                    {
+                        "role": "system",
+                        "content": (
+                            "Clasifica el mensaje como TIENDA o PERSONAL. Responde solo una palabra. "
+                            "TIENDA = consultas sobre productos, precios, stock, pedidos, envíos, pagos, "
+                            "compras o seguimiento. PERSONAL = familia, amigos, política, religión, "
+                            "chistes o temas cotidianos no relacionados con la tienda."
+                        ),
+                    },
+                    {"role": "user", "content": body[:1200]},
+                ],
+                [],
+            )
+
+            return "PERSONAL" in (result.completion.content or "").upper()
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("No se pudo clasificar el mensaje como personal: %s", exc)
+
+            return False
+
     def _prebuilt_product_info(
         self,
         item: dict[str, Any],
@@ -354,6 +423,8 @@ class AgentOrchestrator:
             lines.append(f"Stock: {stock} unidades")
 
         lines.extend([
+            "2 unidades: S/ 43 (ahorras S/ 2.80).",
+            "Envío por Shalom: se paga al recoger (S/ 7 a S/ 10 máx.).",
             "",
             "Limpia ambos lados del vidrio a la vez, con cordón de seguridad. Ideal para ventanas altas o de difícil acceso.",
             "",

@@ -102,7 +102,7 @@
                         <p><span class="shalom-pill">shalom</span></p>
                         <p><strong>{{ $pickup['address'] ?? $pickup['name'] ?? '' }}</strong></p>
                         <p class="muted">{{ $pickup['district'] ?? '' }} — {{ $pickup['province'] ?? '' }}</p>
-                        <p class="muted">Envío por agencia · se paga al recoger</p>
+                        <p class="muted">Envío por agencia · se paga al recoger (S/ 7 a S/ 10 máx.)</p>
                     @else
                         <p><strong>Recojo en almacén</strong></p>
                         <p class="muted">{{ $address['address'] ?? '' }}</p>
@@ -149,7 +149,7 @@
                 @if ((float) $order->discount_total > 0)
                     <div class="row" style="color:#047857;font-weight:800"><span>Descuento aplicado</span><span>− S/ {{ number_format((float) $order->discount_total, 2) }}</span></div>
                 @endif
-                <div class="row"><span>Envío</span><span>{{ $pickup ? 'Se paga al recoger' : 'Gratis' }}</span></div>
+                <div class="row"><span>Envío</span><span>{{ $pickup ? 'Se paga al recoger (S/ 7 a S/ 10 máx.)' : 'Gratis' }}</span></div>
                 <div class="row total"><span>Total</span><span>S/ {{ number_format((float) $order->total, 2) }}</span></div>
                 <div class="row paid"><span>Abonado</span><span>S/ {{ number_format($paid, 2) }}</span></div>
                 @if ($balance > 0)

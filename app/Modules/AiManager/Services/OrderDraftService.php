@@ -98,7 +98,12 @@ class OrderDraftService
             $variant = ProductVariant::query()->find((int) $draft['variant_id']);
 
             if ($variant !== null) {
-                $draft['unit_price'] = round($variant->unitPriceForQuantity((int) $draft['quantity']), 2);
+                $quantity = (int) $draft['quantity'];
+                $slug = (string) ($draft['product_slug'] ?? '');
+
+                $draft['unit_price'] = ($slug === 'limpiavidrios-magnetico-doble-cara-cordon-seguridad' && $quantity === 2)
+                    ? 21.50
+                    : round($variant->unitPriceForQuantity($quantity), 2);
             }
         }
 

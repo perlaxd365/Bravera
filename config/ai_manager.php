@@ -82,6 +82,12 @@ return [
     'agent' => [
         'lease_seconds' => (int) env('AI_MANAGER_LEASE_SECONDS', 180),
 
+        /*
+        | Espera antes de responder para agrupar varios mensajes seguidos del
+        | cliente en una sola respuesta.
+        */
+        'batch_wait_seconds' => (int) env('AI_MANAGER_BATCH_WAIT_SECONDS', 8),
+
         'max_attempts' => (int) env('AI_MANAGER_MAX_ATTEMPTS', 5),
 
         'max_tool_calls_per_run' => (int) env('AI_MANAGER_MAX_TOOL_CALLS', 12),

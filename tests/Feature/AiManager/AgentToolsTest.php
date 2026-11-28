@@ -39,6 +39,7 @@ class AgentToolsTest extends TestCase
         config()->set('ai_manager.whatsapp.numbers.commercial.token', 'token');
         config()->set('ai_manager.agent.lease_seconds', 180);
         config()->set('ai_manager.agent.max_attempts', 3);
+        config()->set('ai_manager.agent.batch_wait_seconds', 0);
     }
 
     public function test_reporta_ventas_del_periodo(): void
@@ -152,6 +153,44 @@ class AgentToolsTest extends TestCase
         $this->assertCount(1, $result['items'][0]['history']);
 
         $this->assertSame(RunStatus::PROCESSING, $run->fresh()->status);
+    }
+
+    public function test_agrupa_mensajes_seguidos_en_una_sola_respuesta(): void
+    {
+        config()->set('ai_manager.agent.batch_wait_seconds', 5);
+
+        $conversation = $this->conversation();
+
+        $first = WaMessage::create([
+            'wa_conversation_id' => $conversation->id,
+            'wa_message_id' => 'wamid.BATCH-1',
+            'direction' => MessageDirection::INBOUND,
+            'type' => 'text',
+            'body' => 'Hola',
+            'status' => MessageStatus::RECEIVED,
+        ]);
+
+        $second = WaMessage::create([
+            'wa_conversation_id' => $conversation->id,
+            'wa_message_id' => 'wamid.BATCH-2',
+            'direction' => MessageDirection::INBOUND,
+            'type' => 'text',
+            'body' => '¿Cuánto cuesta?',
+            'status' => MessageStatus::RECEIVED,
+        ]);
+
+        $firstRun = AgentRun::create(['wa_message_id' => $first->id, 'status' => RunStatus::PENDING]);
+        $secondRun = AgentRun::create(['wa_message_id' => $second->id, 'status' => RunStatus::PENDING]);
+
+        $firstRun->forceFill(['created_at' => now()->subSeconds(20)])->save();
+        $secondRun->forceFill(['created_at' => now()->subSeconds(20)])->save();
+
+        $result = $this->tools()->call('wa_pull_messages', ['agent_id' => 'laptop-1', 'limit' => 5]);
+
+        $this->assertSame(1, $result['count']);
+        $this->assertSame($secondRun->id, $result['items'][0]['run_id']);
+        $this->assertSame(RunStatus::SKIPPED, $firstRun->fresh()->status);
+        $this->assertSame(RunStatus::PROCESSING, $secondRun->fresh()->status);
     }
 
     public function test_responde_un_mensaje_y_lo_marca_enviado(): void
