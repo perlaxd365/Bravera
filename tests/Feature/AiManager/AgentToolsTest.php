@@ -278,6 +278,8 @@ class AgentToolsTest extends TestCase
         $this->assertFalse($result['is_shipped']);
         $this->assertSame('TRACK-DESPACHO', $result['order_number']);
         $this->assertStringContainsString('despacho', $result['message']);
+        $this->assertStringContainsString('seguimiento', $result['message']);
+        $this->assertStringContainsString('DNI', $result['message']);
     }
 
     public function test_estado_del_pedido_encuentra_telefono_local_de_panel(): void

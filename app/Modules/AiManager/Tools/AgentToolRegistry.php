@@ -776,7 +776,7 @@ class AgentToolRegistry
         $message = match ($order->status) {
             OrderStatus::SHIPPED => 'Tu pedido ya está en camino. Puedes ver el seguimiento en '.$trackingUrl.' ingresando tu DNI.',
             OrderStatus::DELIVERED, OrderStatus::COMPLETED => 'Tu pedido ya llegó a la agencia Shalom. Puedes ver el detalle en '.$trackingUrl.' ingresando tu DNI.',
-            default => 'Tu pedido está en despacho y empaquetándose. Te avisaremos cuando esté en camino a la agencia Shalom.',
+            default => 'Tu pedido está en despacho y empaquetándose. Puedes estar atento al seguimiento en '.$trackingUrl.' ingresando tu DNI.',
         };
 
         return [
