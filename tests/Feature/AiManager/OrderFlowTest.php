@@ -140,6 +140,46 @@ class OrderFlowTest extends TestCase
         $this->assertSame(1, Order::query()->count());
     }
 
+    public function test_cambia_la_agencia_de_un_pedido_creado(): void
+    {
+        [$conversation, $agency] = $this->seedProductAndConversation();
+
+        $newAgency = ShalomAgency::create([
+            'code' => 'AGENCY-NEW',
+            'department' => 'LIMA',
+            'province' => 'LIMA',
+            'district' => 'MIRAFLORES',
+            'address' => 'Av. Nueva 456',
+            'modality' => 'Regular',
+            'latitude' => -12.12,
+            'longitude' => -77.03,
+            'active' => true,
+        ]);
+
+        app(OrderDraftService::class)->update($conversation->id, [
+            'product' => 'polo-brevare-test',
+            'quantity' => 1,
+            'dni' => '12345678',
+            'agency_id' => $agency->id,
+        ]);
+
+        $created = app(AgentToolRegistry::class)->call('order_create', [
+            'conversation_id' => $conversation->id,
+            'payment_capture' => ['path' => '/tmp/captura.jpg', 'hash' => 'hash-agency', 'mime' => 'image/jpeg'],
+        ]);
+
+        $updated = app(AgentToolRegistry::class)->call('order_change_agency', [
+            'conversation_id' => $conversation->id,
+            'agency_id' => $newAgency->id,
+        ]);
+
+        $order = Order::query()->where('order_number', $created['order_number'])->firstOrFail();
+
+        $this->assertSame($created['order_number'], $updated['order_number']);
+        $this->assertSame($newAgency->id, $order->address_snapshot['pickup_agency']['id']);
+        $this->assertStringContainsString('Av. Nueva 456', $updated['ticket_text']);
+    }
+
     public function test_payment_info_devuelve_cuenta_y_monto_del_borrador(): void
     {
         [$conversation] = $this->seedProductAndConversation();

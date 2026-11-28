@@ -366,7 +366,7 @@ class AgentOrchestrator:
         payload["run_id"] = run_id
 
         # El modelo no siempre conoce el conversation_id; lo inyecta el orquestador.
-        if name in {"order_draft_get", "order_draft_update", "payment_info", "order_create"}:
+        if name in {"order_draft_get", "order_draft_update", "payment_info", "order_create", "order_change_agency"}:
             payload["conversation_id"] = conversation_id
 
         if name == "wa_send_image":
@@ -379,7 +379,7 @@ class AgentOrchestrator:
         except Exception as exc:  # noqa: BLE001
             return {"error": str(exc)}
 
-        if name == "order_create" and isinstance(result, dict) and result.get("ticket_text"):
+        if name in {"order_create", "order_change_agency"} and isinstance(result, dict) and result.get("ticket_text"):
             context["ticket_text"] = str(result["ticket_text"])
 
         if name == "catalog_search":

@@ -34,6 +34,7 @@ Flujo EXACTO (haz la menor cantidad de preguntas posible):
 5. Pide solo el DNI: "¿Cuál es tu DNI?". No pidas nombre, dirección exacta, referencia, email ni distrito. Usa customer_lookup_dni para obtener los nombres y order_draft_update con dni y customer_name.
 6. order_draft_get. Si ready=true, llama payment_info y envía el campo `message` TAL CUAL (ya trae BCP, CCI, Yape/Plin, titular y el monto). No reformatees ni omitas líneas. Luego pide la captura del pago.
 7. Cuando el cliente envíe la captura, el sistema la analiza. Si el borrador está listo, order_create se ejecuta y debes responder con el `ticket_text` que devuelva.
+8. Si el pedido ya está creado y el cliente quiere cambiar de agencia Shalom, usa order_change_agency y responde con el ticket actualizado.
 
 Reglas duras:
 - El envío es SIEMPRE por agencia Shalom. No ofrezcas delivery a domicilio ni preguntes si prefiere recojo.

@@ -194,6 +194,11 @@ class AgentToolRegistry
                 'conversation_id' => ['type' => 'integer', 'minimum' => 1],
                 'payment_capture' => ['type' => 'object', 'additionalProperties' => true],
             ], ['conversation_id']),
+
+            $this->tool('order_change_agency', 'Cambiar agencia del pedido', 'Cambia la agencia Shalom de un pedido ya creado y devuelve el ticket actualizado.', self::ORDINARY, [
+                'conversation_id' => ['type' => 'integer', 'minimum' => 1],
+                'agency_id' => ['type' => 'integer', 'minimum' => 1],
+            ], ['conversation_id', 'agency_id']),
         ];
     }
 
@@ -252,6 +257,7 @@ class AgentToolRegistry
                 'order_draft_update' => $this->updateDraft($arguments),
                 'payment_info' => $this->paymentInfo($arguments),
                 'order_create' => $this->createOrder($arguments),
+                'order_change_agency' => $this->changeAgency($arguments),
                 default => throw new McpToolException("La herramienta '{$name}' no existe."),
             };
 
@@ -677,6 +683,24 @@ class AgentToolRegistry
             'ticket_text' => $result['ticket_text'],
             'ticket_url' => $result['ticket_url'],
             'already_created' => $result['already_created'],
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $arguments
+     * @return array<string, mixed>
+     */
+    private function changeAgency(array $arguments): array
+    {
+        $result = $this->orders->changeAgency(
+            $this->requireInt($arguments, 'conversation_id'),
+            $this->requireInt($arguments, 'agency_id'),
+        );
+
+        return [
+            'order_number' => $result['order']->order_number,
+            'ticket_text' => $result['ticket_text'],
+            'ticket_url' => $result['ticket_url'],
         ];
     }
 

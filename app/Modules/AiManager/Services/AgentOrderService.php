@@ -175,6 +175,71 @@ class AgentOrderService
         ];
     }
 
+    /**
+     * Cambia la agencia Shalom de un pedido ya creado (mientras no se haya enviado).
+     *
+     * @return array{order: Order, ticket_url: string, ticket_text: string}
+     */
+    public function changeAgency(int $conversationId, int $agencyId): array
+    {
+        $draft = $this->drafts->get($conversationId);
+        $orderNumber = $draft['created_order_number'] ?? null;
+
+        if (blank($orderNumber)) {
+            throw new \RuntimeException('Todavía no hay un pedido creado para esta conversación.');
+        }
+
+        $order = Order::query()->where('order_number', $orderNumber)->first();
+
+        if ($order === null) {
+            throw new \RuntimeException('No se encontró el pedido.');
+        }
+
+        if (in_array($order->status, [
+            OrderStatus::SHIPPED,
+            OrderStatus::DELIVERED,
+            OrderStatus::COMPLETED,
+            OrderStatus::CANCELLED,
+            OrderStatus::REFUNDED,
+        ], true)) {
+            throw new \RuntimeException('El pedido ya no se puede cambiar de agencia.');
+        }
+
+        $agency = ShalomAgency::query()->active()->find($agencyId);
+
+        if ($agency === null) {
+            throw new \RuntimeException('La agencia Shalom no está disponible.');
+        }
+
+        $snapshot = is_array($order->address_snapshot) ? $order->address_snapshot : [];
+        $snapshot['address'] = $agency->address;
+        $snapshot['location_label'] = trim(
+            ($agency->district ?? '').' - '.($agency->province ?? '').' - '.($agency->department ?? ''),
+            ' -',
+        );
+        $snapshot['pickup_agency'] = [
+            'id' => $agency->id,
+            'code' => $agency->code,
+            'name' => $agency->displayName(),
+            'address' => $agency->address,
+            'district' => $agency->district,
+            'province' => $agency->province,
+            'department' => $agency->department,
+            'modality' => $agency->modality,
+            'latitude' => $agency->latitude,
+            'longitude' => $agency->longitude,
+        ];
+
+        $order->update(['address_snapshot' => $snapshot]);
+        $this->drafts->update($conversationId, ['agency_id' => $agency->id]);
+
+        return [
+            'order' => $order->fresh(['items', 'payments']),
+            'ticket_url' => $this->tickets->url($order),
+            'ticket_text' => $this->tickets->text($order),
+        ];
+    }
+
     private function guestUser(string $phone, string $name): ?User
     {
         if ($phone === '') {
