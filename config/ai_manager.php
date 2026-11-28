@@ -134,4 +134,68 @@ return [
         'currency' => 'PEN',
     ],
 
+    /*
+    |--------------------------------------------------------------------------
+    | Datos de pago (Yape / Plin / transferencia)
+    |--------------------------------------------------------------------------
+    |
+    | El agente solo informa estos datos; nunca inventa números ni titulares.
+    |
+    */
+
+    'payment' => [
+        'bank' => env('AI_MANAGER_PAY_BANK', 'BCP'),
+        'account_type' => env('AI_MANAGER_PAY_ACCOUNT_TYPE', 'Cuenta Corriente Soles'),
+        'account' => env('AI_MANAGER_PAY_ACCOUNT', '31007260777010'),
+        'cci' => env('AI_MANAGER_PAY_CCI', '00231010726077701012'),
+        'yape' => env('AI_MANAGER_PAY_YAPE', '902517849'),
+        'holder' => env('AI_MANAGER_PAY_HOLDER', 'César Baca'),
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Notificaciones al administrador
+    |--------------------------------------------------------------------------
+    |
+    | Cada pedido creado se avisa por WhatsApp a estos números para que el
+    | administrador verifique el pago. Si se deja vacío se usan los números
+    | administradores de WhatsApp.
+    |
+    */
+
+    'notifications' => [
+        'admin_numbers' => array_values(array_filter(array_map(
+            'trim',
+            explode(',', (string) env('AI_MANAGER_NOTIFY_NUMBERS', '')),
+        ))),
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Visión (lectura de capturas de pago)
+    |--------------------------------------------------------------------------
+    */
+
+    'vision' => [
+        'enabled' => (bool) env('AI_MANAGER_VISION_ENABLED', true),
+        'model' => env('OLLAMA_VISION_MODEL', 'qwen2.5vl:7b'),
+        'max_image_bytes' => (int) env('AI_MANAGER_MEDIA_MAX_BYTES', 5_000_000),
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Pedidos y ticket
+    |--------------------------------------------------------------------------
+    */
+
+    'orders' => [
+        'source' => 'whatsapp',
+        'ticket_days' => (int) env('AI_MANAGER_TICKET_DAYS', 30),
+        'warehouse' => [
+            'name' => 'Recojo en almacén',
+            'address' => 'On Apartments, Av. Los Topacios, La Victoria, Lima',
+            'phone' => '900407353',
+        ],
+    ],
+
 ];

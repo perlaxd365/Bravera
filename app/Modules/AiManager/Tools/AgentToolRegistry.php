@@ -8,13 +8,19 @@ use App\Modules\AiManager\Models\AgentRun;
 use App\Modules\AiManager\Models\AgentUsageDaily;
 use App\Modules\AiManager\Models\WaConversation;
 use App\Modules\AiManager\Models\WaMessage;
+use App\Modules\AiManager\Services\AdminNotifier;
+use App\Modules\AiManager\Services\AgentOrderService;
 use App\Modules\AiManager\Services\AgentPresence;
 use App\Modules\AiManager\Services\AuditService;
 use App\Modules\AiManager\Services\InboxLeaseService;
+use App\Modules\AiManager\Services\MediaService;
 use App\Modules\AiManager\Services\MemoryService;
+use App\Modules\AiManager\Services\OrderDraftService;
 use App\Modules\AiManager\Services\OutboxService;
+use App\Modules\AiManager\Services\ShalomLocatorService;
 use App\Modules\AiManager\Services\StoreInsightService;
 use App\Modules\Mcp\Exceptions\McpToolException;
+use App\Services\DniPeruService;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Support\Str;
 use Throwable;
@@ -41,6 +47,12 @@ class AgentToolRegistry
         private readonly MemoryService $memory,
         private readonly AgentPresence $presence,
         private readonly AuditService $audit,
+        private readonly ShalomLocatorService $shalom,
+        private readonly DniPeruService $dni,
+        private readonly OrderDraftService $drafts,
+        private readonly AgentOrderService $orders,
+        private readonly AdminNotifier $notifier,
+        private readonly MediaService $media,
     ) {}
 
     /**
@@ -138,6 +150,50 @@ class AgentToolRegistry
                 'summary' => ['type' => 'string', 'maxLength' => 4000],
                 'facts' => ['type' => 'object', 'additionalProperties' => true],
             ], ['conversation_id']),
+
+            $this->tool('shalom_agencies', 'Agencias Shalom cercanas', 'Devuelve las agencias Shalom más cercanas a una ciudad, provincia o dirección.', self::READ, [
+                'location' => ['type' => 'string', 'minLength' => 2, 'maxLength' => 160],
+                'limit' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 10],
+            ], ['location']),
+
+            $this->tool('customer_lookup_dni', 'Buscar nombre por DNI', 'Consulta nombres y apellidos de un DNI peruano.', self::READ, [
+                'dni' => ['type' => 'string', 'pattern' => '^[0-9]{8}$'],
+            ], ['dni']),
+
+            $this->tool('wa_send_image', 'Enviar imagen por WhatsApp', 'Envía una imagen (por ejemplo la foto real del producto) al cliente de la conversación.', self::ORDINARY, [
+                'message_id' => ['type' => 'integer', 'minimum' => 1],
+                'image_url' => ['type' => 'string', 'minLength' => 8, 'maxLength' => 1000],
+                'caption' => ['type' => 'string', 'maxLength' => 1024],
+            ], ['message_id', 'image_url']),
+
+            $this->tool('wa_download_media', 'Descargar archivo recibido', 'Descarga la imagen o archivo que envió el cliente y devuelve su contenido para analizarlo.', self::ORDINARY, [
+                'message_id' => ['type' => 'integer', 'minimum' => 1],
+                'include_base64' => ['type' => 'boolean'],
+            ], ['message_id']),
+
+            $this->tool('order_draft_get', 'Ver borrador de pedido', 'Devuelve el borrador de pedido de la conversación: producto, cantidad, agencia, DNI, total y datos faltantes.', self::READ, [
+                'conversation_id' => ['type' => 'integer', 'minimum' => 1],
+            ], ['conversation_id']),
+
+            $this->tool('order_draft_update', 'Actualizar borrador de pedido', 'Guarda o actualiza los datos del pedido que el cliente va confirmando.', self::ORDINARY, [
+                'conversation_id' => ['type' => 'integer', 'minimum' => 1],
+                'product' => ['type' => 'string', 'maxLength' => 160],
+                'quantity' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 100],
+                'location' => ['type' => 'string', 'maxLength' => 160],
+                'agency_id' => ['type' => 'integer', 'minimum' => 1],
+                'dni' => ['type' => 'string', 'pattern' => '^[0-9]{8}$'],
+                'customer_name' => ['type' => 'string', 'maxLength' => 160],
+                'payment_capture' => ['type' => 'object', 'additionalProperties' => true],
+            ], ['conversation_id']),
+
+            $this->tool('payment_info', 'Datos de pago', 'Devuelve la cuenta BCP, CCI y Yape/Plin oficiales y, si hay borrador, el monto exacto a pagar.', self::READ, [
+                'conversation_id' => ['type' => 'integer', 'minimum' => 1],
+            ], []),
+
+            $this->tool('order_create', 'Crear pedido', 'Crea el pedido real con el borrador confirmado, registra el pago y devuelve el ticket.', self::ORDINARY, [
+                'conversation_id' => ['type' => 'integer', 'minimum' => 1],
+                'payment_capture' => ['type' => 'object', 'additionalProperties' => true],
+            ], ['conversation_id']),
         ];
     }
 
@@ -185,6 +241,17 @@ class AgentToolRegistry
                     isset($arguments['summary']) ? (string) $arguments['summary'] : null,
                     is_array($arguments['facts'] ?? null) ? $arguments['facts'] : [],
                 ),
+                'shalom_agencies' => $this->shalom->search(
+                    $this->requireString($arguments, 'location'),
+                    (int) ($arguments['limit'] ?? 5),
+                ),
+                'customer_lookup_dni' => $this->lookupDni($arguments),
+                'wa_send_image' => $this->sendImage($arguments),
+                'wa_download_media' => $this->downloadMedia($arguments),
+                'order_draft_get' => $this->drafts->get($this->requireInt($arguments, 'conversation_id')),
+                'order_draft_update' => $this->updateDraft($arguments),
+                'payment_info' => $this->paymentInfo($arguments),
+                'order_create' => $this->createOrder($arguments),
                 default => throw new McpToolException("La herramienta '{$name}' no existe."),
             };
 
@@ -436,6 +503,156 @@ class AgentToolRegistry
         }
 
         return $stock;
+    }
+
+    /**
+     * @param  array<string, mixed>  $arguments
+     * @return array<string, mixed>
+     */
+    private function lookupDni(array $arguments): array
+    {
+        $dni = preg_replace('/\D+/', '', $this->requireString($arguments, 'dni')) ?? '';
+
+        if (strlen($dni) !== 8) {
+            throw new McpToolException('El DNI debe tener 8 dígitos.');
+        }
+
+        $data = $this->dni->lookup($dni);
+
+        if ($data === null) {
+            return ['found' => false, 'dni' => $dni];
+        }
+
+        return ['found' => true, ...$data];
+    }
+
+    /**
+     * @param  array<string, mixed>  $arguments
+     * @return array<string, mixed>
+     */
+    private function sendImage(array $arguments): array
+    {
+        $inbound = WaMessage::query()->with('conversation.contact')->find($this->requireInt($arguments, 'message_id'));
+
+        if ($inbound === null || $inbound->conversation === null) {
+            throw new McpToolException('No se encontró la conversación del mensaje.');
+        }
+
+        $outbound = $this->outbox->queueImage(
+            $inbound->conversation,
+            $this->requireString($arguments, 'image_url'),
+            isset($arguments['caption']) ? (string) $arguments['caption'] : null,
+        );
+
+        return [
+            'outbound_message_id' => $outbound->id,
+            'status' => $outbound->status->value,
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $arguments
+     * @return array<string, mixed>
+     */
+    private function downloadMedia(array $arguments): array
+    {
+        $message = WaMessage::query()->with('conversation')->find($this->requireInt($arguments, 'message_id'));
+
+        if ($message === null) {
+            throw new McpToolException('No se encontró el mensaje.');
+        }
+
+        $file = $this->media->download($message);
+
+        if (! ($arguments['include_base64'] ?? true)) {
+            unset($file['base64']);
+        }
+
+        return $file;
+    }
+
+    /**
+     * @param  array<string, mixed>  $arguments
+     * @return array<string, mixed>
+     */
+    private function updateDraft(array $arguments): array
+    {
+        $conversationId = $this->requireInt($arguments, 'conversation_id');
+
+        $changes = array_intersect_key($arguments, array_flip([
+            'product',
+            'product_id',
+            'product_slug',
+            'quantity',
+            'location',
+            'agency_id',
+            'dni',
+            'customer_name',
+            'payment_capture',
+        ]));
+
+        return $this->drafts->update($conversationId, $changes);
+    }
+
+    /**
+     * @param  array<string, mixed>  $arguments
+     * @return array<string, mixed>
+     */
+    private function paymentInfo(array $arguments): array
+    {
+        $payment = (array) config('ai_manager.payment', []);
+        $draft = isset($arguments['conversation_id'])
+            ? $this->drafts->get((int) $arguments['conversation_id'])
+            : null;
+
+        return [
+            'bank' => $payment['bank'] ?? null,
+            'account_type' => $payment['account_type'] ?? null,
+            'account' => $payment['account'] ?? null,
+            'cci' => $payment['cci'] ?? null,
+            'yape' => $payment['yape'] ?? null,
+            'holder' => $payment['holder'] ?? null,
+            'amount' => $draft['total'] ?? null,
+            'amount_formatted' => $draft['total_formatted'] ?? null,
+            'product' => $draft['product_name'] ?? null,
+            'quantity' => $draft['quantity'] ?? null,
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $arguments
+     * @return array<string, mixed>
+     */
+    private function createOrder(array $arguments): array
+    {
+        $conversationId = $this->requireInt($arguments, 'conversation_id');
+
+        if (is_array($arguments['payment_capture'] ?? null)) {
+            $this->drafts->update($conversationId, ['payment_capture' => $arguments['payment_capture']]);
+        }
+
+        $result = $this->orders->createFromDraft($conversationId);
+        $order = $result['order']->loadMissing('payments');
+        $payment = $order->payments->sortByDesc('id')->first();
+        $raw = is_array($payment?->raw_response) ? $payment->raw_response : [];
+
+        $this->notifier->newOrder($order, [
+            'path' => $raw['voucher_path'] ?? null,
+            'mime' => $raw['voucher_mime'] ?? 'image/jpeg',
+            'hash' => $raw['voucher_hash'] ?? null,
+            'reference' => $raw['reference'] ?? null,
+            'analysis' => $raw['voucher_analysis'] ?? null,
+        ]);
+
+        return [
+            'order_number' => $order->order_number,
+            'total' => round((float) $order->total, 2),
+            'total_formatted' => 'S/ '.number_format((float) $order->total, 2, '.', ','),
+            'pickup_code' => $order->pickup_code,
+            'ticket_text' => $result['ticket_text'],
+            'ticket_url' => $result['ticket_url'],
+            'already_created' => $result['already_created'],
+        ];
     }
 
     /**

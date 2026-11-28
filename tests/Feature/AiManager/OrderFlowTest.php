@@ -1,0 +1,296 @@
+<?php
+
+namespace Tests\Feature\AiManager;
+
+use App\Models\Category;
+use App\Models\Order;
+use App\Models\Product;
+use App\Models\ProductVariant;
+use App\Models\ShalomAgency;
+use App\Models\Supplier;
+use App\Models\SupplierVariant;
+use App\Modules\AiManager\Enums\ContactRole;
+use App\Modules\AiManager\Enums\ConversationMode;
+use App\Modules\AiManager\Models\WaContact;
+use App\Modules\AiManager\Models\WaConversation;
+use App\Modules\AiManager\Services\OrderDraftService;
+use App\Modules\AiManager\Services\ShalomLocatorService;
+use App\Modules\AiManager\Tools\AgentToolRegistry;
+use App\Services\DniPeruService;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\URL;
+use Tests\TestCase;
+
+class OrderFlowTest extends TestCase
+{
+    use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        config()->set('ai_manager.dry_run', true);
+        config()->set('ai_manager.orders.ticket_days', 30);
+        config()->set('ai_manager.payment', [
+            'bank' => 'BCP',
+            'account_type' => 'Cuenta Corriente Soles',
+            'account' => '31007260777010',
+            'cci' => '00231010726077701012',
+            'yape' => '902517849',
+            'holder' => 'César Baca',
+        ]);
+
+        $this->mock(DniPeruService::class, function ($mock) {
+            $mock->shouldReceive('lookup')->andReturn([
+                'dni' => '12345678',
+                'full_name' => 'Juan Pérez Gómez',
+                'names' => 'JUAN',
+                'paternal' => 'PÉREZ',
+                'maternal' => 'GÓMEZ',
+            ]);
+        });
+    }
+
+    public function test_el_borrador_resuelve_producto_cantidad_y_dni(): void
+    {
+        [$conversation] = $this->seedProductAndConversation();
+
+        $draft = app(OrderDraftService::class)->update($conversation->id, [
+            'product' => 'polo-brevare-test',
+            'quantity' => 2,
+            'dni' => '12345678',
+        ]);
+
+        $this->assertSame('Polo Brevare', $draft['product_name']);
+        $this->assertSame(2, $draft['quantity']);
+        $this->assertSame(99.80, (float) $draft['total']);
+        $this->assertSame('Juan Pérez Gómez', $draft['customer_name']);
+        $this->assertContains('agency', $draft['missing']);
+        $this->assertFalse($draft['ready']);
+    }
+
+    public function test_crea_pedido_sin_afectar_stock_y_devuelve_ticket(): void
+    {
+        [$conversation, $agency] = $this->seedProductAndConversation();
+
+        $draft = app(OrderDraftService::class)->update($conversation->id, [
+            'product' => 'polo-brevare-test',
+            'quantity' => 2,
+            'dni' => '12345678',
+            'agency_id' => $agency->id,
+        ]);
+
+        $this->assertTrue($draft['ready']);
+
+        $result = app(AgentToolRegistry::class)->call('order_create', [
+            'conversation_id' => $conversation->id,
+            'payment_capture' => [
+                'reference' => 'YP-123',
+                'path' => 'C:/tmp/captura.jpg',
+                'mime' => 'image/jpeg',
+                'hash' => 'abc123',
+            ],
+        ]);
+
+        $order = Order::query()->where('order_number', $result['order_number'])->first();
+
+        $this->assertNotNull($order);
+        $this->assertSame('whatsapp', $order->source);
+        $this->assertSame('paid', $order->payment_status->value);
+        $this->assertSame(99.80, (float) $order->total);
+        $this->assertNotNull($order->pickup_code);
+        $this->assertStringContainsString('/ticket/', $result['ticket_url']);
+        $this->assertStringContainsString($order->order_number, $result['ticket_text']);
+
+        $this->assertDatabaseHas('payments', [
+            'order_id' => $order->id,
+            'gateway' => 'manual',
+            'method' => 'yape',
+            'status' => 'paid',
+            'amount' => 99.80,
+        ]);
+
+        $this->assertDatabaseHas('supplier_variants', [
+            'stock' => 10,
+            'reserved_stock' => 0,
+        ]);
+    }
+
+    public function test_crear_pedido_es_idempotente(): void
+    {
+        [$conversation, $agency] = $this->seedProductAndConversation();
+
+        app(OrderDraftService::class)->update($conversation->id, [
+            'product' => 'polo-brevare-test',
+            'quantity' => 1,
+            'dni' => '12345678',
+            'agency_id' => $agency->id,
+        ]);
+
+        $first = app(AgentToolRegistry::class)->call('order_create', ['conversation_id' => $conversation->id]);
+        $second = app(AgentToolRegistry::class)->call('order_create', ['conversation_id' => $conversation->id]);
+
+        $this->assertFalse($first['already_created']);
+        $this->assertTrue($second['already_created']);
+        $this->assertSame($first['order_number'], $second['order_number']);
+        $this->assertSame(1, Order::query()->count());
+    }
+
+    public function test_payment_info_devuelve_cuenta_y_monto_del_borrador(): void
+    {
+        [$conversation] = $this->seedProductAndConversation();
+
+        app(OrderDraftService::class)->update($conversation->id, [
+            'product' => 'polo-brevare-test',
+            'quantity' => 1,
+        ]);
+
+        $info = app(AgentToolRegistry::class)->call('payment_info', [
+            'conversation_id' => $conversation->id,
+        ]);
+
+        $this->assertSame('902517849', $info['yape']);
+        $this->assertSame('César Baca', $info['holder']);
+        $this->assertSame(49.90, (float) $info['amount']);
+    }
+
+    public function test_el_ticket_publico_funciona_con_url_firmada(): void
+    {
+        [$conversation, $agency] = $this->seedProductAndConversation();
+
+        app(OrderDraftService::class)->update($conversation->id, [
+            'product' => 'polo-brevare-test',
+            'quantity' => 1,
+            'dni' => '12345678',
+            'agency_id' => $agency->id,
+        ]);
+
+        $result = app(AgentToolRegistry::class)->call('order_create', ['conversation_id' => $conversation->id]);
+        $order = Order::query()->where('order_number', $result['order_number'])->firstOrFail();
+
+        $url = URL::temporarySignedRoute('store.ticket', now()->addDay(), ['order' => $order->order_number]);
+
+        $this->get($url)
+            ->assertOk()
+            ->assertSee($order->order_number)
+            ->assertSee('Polo Brevare');
+    }
+
+    public function test_busca_agencias_shalom_cercanas(): void
+    {
+        ShalomAgency::create([
+            'code' => 'CHIMBOTE-1',
+            'department' => 'ÁNCASH',
+            'province' => 'SANTA',
+            'district' => 'CHIMBOTE',
+            'address' => 'Av. José Gálvez 123',
+            'modality' => 'Regular',
+            'latitude' => -9.08,
+            'longitude' => -78.58,
+            'active' => true,
+        ]);
+
+        ShalomAgency::create([
+            'code' => 'LIMA-1',
+            'department' => 'LIMA',
+            'province' => 'LIMA',
+            'district' => 'LIMA',
+            'address' => 'Av. Abancay 456',
+            'modality' => 'Regular',
+            'latitude' => -12.05,
+            'longitude' => -77.04,
+            'active' => true,
+        ]);
+
+        Http::fake([
+            '*nominatim.openstreetmap.org*' => Http::response([[
+                'lat' => '-9.07',
+                'lon' => '-78.59',
+                'display_name' => 'Chimbote, Perú',
+            ]], 200),
+        ]);
+
+        $result = app(ShalomLocatorService::class)->search('Chimbote', 3);
+
+        $this->assertTrue($result['geocoded']);
+        $this->assertSame('CHIMBOTE-1', $result['agencies'][0]['code']);
+        $this->assertLessThan(5, $result['agencies'][0]['distance_km']);
+    }
+
+    /**
+     * @return array{0: WaConversation, 1: ShalomAgency}
+     */
+    private function seedProductAndConversation(): array
+    {
+        $contact = WaContact::create([
+            'wa_id' => '51988888888',
+            'phone' => '51988888888',
+            'name' => 'Cliente',
+            'role' => ContactRole::CUSTOMER,
+            'is_authorized' => false,
+        ]);
+
+        $conversation = WaConversation::create([
+            'wa_contact_id' => $contact->id,
+            'mode' => ConversationMode::COMMERCIAL,
+            'status' => 'open',
+            'window_expires_at' => now()->addHours(24),
+        ]);
+
+        $category = Category::create([
+            'name' => 'Polos',
+            'slug' => 'polos-flow-test',
+            'path' => 'polos-flow-test',
+            'is_visible' => true,
+        ]);
+
+        $product = Product::create([
+            'category_id' => $category->id,
+            'name' => 'Polo Brevare',
+            'slug' => 'polo-brevare-test',
+            'short_description' => 'Polo de prueba',
+            'status' => true,
+            'is_visible' => true,
+        ]);
+
+        $variant = ProductVariant::create([
+            'product_id' => $product->id,
+            'sku' => 'POLO-FLOW-1',
+            'sale_price' => 49.90,
+            'cost_price' => 20,
+            'is_active' => true,
+            'is_default' => true,
+        ]);
+
+        $supplier = Supplier::create([
+            'code' => 'SUP-FLOW',
+            'business_name' => 'Proveedor de prueba',
+            'status' => 'active',
+        ]);
+
+        SupplierVariant::create([
+            'supplier_id' => $supplier->id,
+            'product_variant_id' => $variant->id,
+            'stock' => 10,
+            'reserved_stock' => 0,
+            'minimum_stock' => 3,
+            'cost_price' => 20,
+            'is_active' => true,
+        ]);
+
+        $agency = ShalomAgency::create([
+            'code' => 'AGENCY-FLOW',
+            'department' => 'LIMA',
+            'province' => 'LIMA',
+            'district' => 'LA VICTORIA',
+            'address' => 'Av. Prueba 123',
+            'modality' => 'Regular',
+            'latitude' => -12.06,
+            'longitude' => -77.02,
+            'active' => true,
+        ]);
+
+        return [$conversation, $agency];
+    }
+}

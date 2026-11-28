@@ -15,6 +15,7 @@ from brevare_agent.safety import (
     redact_messages,
     serialize_tool_result,
 )
+from brevare_agent.vision import VisionService
 
 logger = logging.getLogger(__name__)
 
@@ -24,6 +25,7 @@ class AgentOrchestrator:
         self._config = config
         self._mcp = mcp
         self._router = router
+        self._vision = VisionService(config)
         self._mcp_tools: list[dict[str, Any]] = []
 
     def bootstrap(self) -> None:
@@ -60,6 +62,7 @@ class AgentOrchestrator:
         message = item["message"]
         conversation = item.get("conversation") or {}
         mode = str(conversation.get("mode") or "commercial")
+        conversation_id = int(conversation.get("id") or 0)
 
         if mode == "commercial" and not conversation.get("within_service_window", True):
             self._mcp.call_tool(
@@ -72,70 +75,76 @@ class AgentOrchestrator:
             )
             return
 
+        started = time.monotonic()
+
+        prebuilt_text, extra_messages = self._handle_media(item, run_id, conversation_id, mode)
+
         messages = self._build_messages(item, mode)
+        messages.extend(extra_messages)
+
         tools = build_openai_tools(self._mcp_tools, mode)
         allowed = allowed_tools(mode)
 
-        started = time.monotonic()
         tool_calls_used = 0
-        provider = ""
+        provider = "system" if prebuilt_text else ""
         model = ""
         tokens_in = 0
         tokens_out = 0
         cost = 0.0
-        final_text = ""
+        final_text = prebuilt_text
 
-        for _ in range(self._config.max_iterations):
-            result = self._router.chat(messages, tools, redactor=redact_messages)
+        if not prebuilt_text:
+            for _ in range(self._config.max_iterations):
+                result = self._router.chat(messages, tools, redactor=redact_messages)
 
-            provider = result.provider
-            model = result.completion.model
-            tokens_in += result.completion.prompt_tokens
-            tokens_out += result.completion.completion_tokens
-            cost += result.cost
+                provider = result.provider
+                model = result.completion.model
+                tokens_in += result.completion.prompt_tokens
+                tokens_out += result.completion.completion_tokens
+                cost += result.cost
 
-            if not result.completion.tool_calls:
-                final_text = result.completion.content
-                break
-
-            messages.append(
-                {
-                    "role": "assistant",
-                    "content": result.completion.content or "",
-                    "tool_calls": [
-                        {
-                            "id": tool_call.id,
-                            "type": "function",
-                            "function": {
-                                "name": tool_call.name,
-                                "arguments": json.dumps(tool_call.arguments, ensure_ascii=False),
-                            },
-                        }
-                        for tool_call in result.completion.tool_calls
-                    ],
-                }
-            )
-
-            for tool_call in result.completion.tool_calls:
-                if tool_calls_used >= self._config.max_tool_calls:
-                    tool_result: Any = {"error": "Se alcanzó el máximo de herramientas por trabajo."}
-                elif tool_call.name not in allowed:
-                    tool_result = {"error": f"Herramienta no permitida: {tool_call.name}"}
-                else:
-                    tool_result = self._execute_tool(tool_call.name, tool_call.arguments, run_id)
+                if not result.completion.tool_calls:
+                    final_text = result.completion.content
+                    break
 
                 messages.append(
                     {
-                        "role": "tool",
-                        "tool_call_id": tool_call.id,
-                        "content": serialize_tool_result(tool_result),
+                        "role": "assistant",
+                        "content": result.completion.content or "",
+                        "tool_calls": [
+                            {
+                                "id": tool_call.id,
+                                "type": "function",
+                                "function": {
+                                    "name": tool_call.name,
+                                    "arguments": json.dumps(tool_call.arguments, ensure_ascii=False),
+                                },
+                            }
+                            for tool_call in result.completion.tool_calls
+                        ],
                     }
                 )
-                tool_calls_used += 1
 
-            if tool_calls_used >= self._config.max_tool_calls:
-                final_text = result.completion.content
-                break
+                for tool_call in result.completion.tool_calls:
+                    if tool_calls_used >= self._config.max_tool_calls:
+                        tool_result: Any = {"error": "Se alcanzó el máximo de herramientas por trabajo."}
+                    elif tool_call.name not in allowed:
+                        tool_result = {"error": f"Herramienta no permitida: {tool_call.name}"}
+                    else:
+                        tool_result = self._execute_tool(tool_call.name, tool_call.arguments, run_id)
+
+                    messages.append(
+                        {
+                            "role": "tool",
+                            "tool_call_id": tool_call.id,
+                            "content": serialize_tool_result(tool_result),
+                        }
+                    )
+                    tool_calls_used += 1
+
+                if tool_calls_used >= self._config.max_tool_calls:
+                    final_text = result.completion.content
+                    break
 
         final_text = (final_text or "").strip()
 
@@ -173,16 +182,117 @@ class AgentOrchestrator:
             latency_ms,
         )
 
-    def _execute_tool(self, name: str, arguments: dict[str, Any], run_id: int) -> Any:
-        payload = dict(arguments or {})
-        payload["run_id"] = run_id
+    def _handle_media(
+        self,
+        item: dict[str, Any],
+        run_id: int,
+        conversation_id: int,
+        mode: str,
+    ) -> tuple[str, list[dict[str, Any]]]:
+        """Descarga la imagen, la analiza y, si el borrador está listo, crea el pedido."""
+
+        if mode != "commercial":
+            return "", []
+
+        message = item.get("message") or {}
+        media = message.get("media") if isinstance(message.get("media"), dict) else {}
+        message_type = str(message.get("type") or "")
+        media_type = str((media or {}).get("type") or "")
+
+        if message_type not in {"image", "document", "sticker"} and media_type not in {"image", "document", "sticker"}:
+            return "", []
 
         try:
+            file = self._mcp.call_tool(
+                "wa_download_media",
+                {
+                    "message_id": int(message["id"]),
+                    "include_base64": True,
+                    "run_id": run_id,
+                },
+            )
+        except (ToolError, McpError) as exc:
+            logger.warning("No se pudo descargar la imagen: %s", exc)
+
+            return "", [{
+                "role": "system",
+                "content": (
+                    "El cliente envió una imagen que no se pudo descargar. "
+                    "Si el borrador del pedido está listo, créalo y avisa al administrador para que verifique el pago."
+                ),
+            }]
+
+        analysis: dict[str, Any]
+        image_base64 = str(file.get("base64") or "")
+
+        if image_base64:
+            analysis = self._vision.analyze(image_base64, str(file.get("mime") or "image/jpeg"))
+        else:
+            analysis = {"error": "No se recibió la imagen."}
+
+        capture = {
+            "path": file.get("path"),
+            "hash": file.get("hash"),
+            "mime": file.get("mime") or "image/jpeg",
+            "reference": analysis.get("operation_code") if isinstance(analysis, dict) else None,
+            "analysis": analysis,
+        }
+
+        draft = self._safe_tool("order_draft_get", {"conversation_id": conversation_id}, run_id)
+        ready = isinstance(draft, dict) and bool(draft.get("ready"))
+        is_payment = isinstance(analysis, dict) and bool(analysis.get("is_payment_capture"))
+        unreadable = (
+            not isinstance(analysis, dict)
+            or bool(analysis.get("error"))
+            or bool(analysis.get("disabled"))
+        )
+
+        if ready and (is_payment or unreadable):
+            result = self._safe_tool(
+                "order_create",
+                {"conversation_id": conversation_id, "payment_capture": capture},
+                run_id,
+            )
+
+            if isinstance(result, dict) and result.get("ticket_text"):
+                return "¡Listo! Tu pedido quedó registrado.\n\n"+str(result["ticket_text"]), []
+
+            return "", [{
+                "role": "system",
+                "content": (
+                    "Se intentó crear el pedido pero faltan datos. Pide solo lo que falta, sin inventar, "
+                    "y no confirmes el pago todavía."
+                ),
+            }]
+
+        note = json.dumps(analysis, ensure_ascii=False, default=str)
+
+        if is_payment:
+            content = (
+                "El cliente envió una captura de pago. Análisis de visión: "+note+". "
+                "El borrador aún no está listo; pide solo los datos que faltan y no crees el pedido todavía."
+            )
+        else:
+            content = (
+                "El cliente envió una imagen que no parece una captura de pago válida. "
+                "Pide una captura clara de Yape/Plin y no confirmes el pago. Análisis: "+note
+            )
+
+        return "", [{"role": "system", "content": content}]
+
+    def _safe_tool(self, name: str, arguments: dict[str, Any], run_id: int) -> Any:
+        try:
+            payload = dict(arguments or {})
+            payload["run_id"] = run_id
+
             return self._mcp.call_tool(name, payload)
-        except ToolError as exc:
-            return {"error": str(exc), "details": exc.details}
-        except McpError as exc:
-            return {"error": str(exc), "details": exc.details}
+        except (ToolError, McpError) as exc:
+            return {"error": str(exc), "details": getattr(exc, "details", {})}
+        except Exception as exc:  # noqa: BLE001
+            return {"error": str(exc)}
+
+    def _execute_tool(self, name: str, arguments: dict[str, Any], run_id: int) -> Any:
+        return self._safe_tool(name, arguments, run_id)
 
     def _build_messages(self, item: dict[str, Any], mode: str) -> list[dict[str, Any]]:
         contact = item.get("contact") or {}
@@ -232,6 +342,7 @@ class AgentOrchestrator:
     def _fallback_text(self, mode: str) -> str:
         if mode == "admin":
             return "No pude completar la consulta en este momento. Intenta de nuevo en unos segundos."
+
         return "¡Gracias por escribir a Brevare! En un momento te atendemos."
 
     def _fail_safely(self, item: dict[str, Any], exc: Exception) -> None:

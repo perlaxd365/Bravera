@@ -318,23 +318,34 @@ class StoreInsightService
             ->limit($limit)
             ->get();
 
-        return $products->map(fn (Product $product) => [
-            'id' => $product->id,
-            'name' => $product->name,
-            'slug' => $product->slug,
-            'category' => $product->category?->name,
-            'price_from' => $product->minPrice(),
-            'price_to' => $product->maxPrice(),
-            'price_range' => $product->priceRange(),
-            'stock' => $product->availableStock(),
-            'in_stock' => $product->hasStock(),
-            'url' => url('/producto/'.$product->slug),
-            'variants' => $product->variants->map(fn (ProductVariant $variant) => [
-                'sku' => $variant->sku,
-                'sale_price' => round((float) $variant->sale_price, 2),
-                'stock' => (int) $variant->supplierVariants->sum(fn ($supplierVariant) => $supplierVariant->availableStock()),
-            ])->all(),
-        ])->all();
+        return $products->map(function (Product $product): array {
+            $default = $product->variants->firstWhere('is_default', true) ?? $product->variants->first();
+
+            return [
+                'id' => $product->id,
+                'name' => $product->name,
+                'slug' => $product->slug,
+                'category' => $product->category?->name,
+                'price_from' => $product->minPrice(),
+                'price_to' => $product->maxPrice(),
+                'price_range' => $product->priceRange(),
+                'price' => $default !== null ? round((float) $default->sale_price, 2) : null,
+                'stock' => $product->availableStock(),
+                'in_stock' => $product->hasStock(),
+                'image' => $product->coverImage(),
+                'url' => url('/producto/'.$product->slug),
+                'default_variant' => $default !== null ? [
+                    'id' => $default->id,
+                    'sku' => $default->sku,
+                    'sale_price' => round((float) $default->sale_price, 2),
+                ] : null,
+                'variants' => $product->variants->map(fn (ProductVariant $variant) => [
+                    'sku' => $variant->sku,
+                    'sale_price' => round((float) $variant->sale_price, 2),
+                    'stock' => (int) $variant->supplierVariants->sum(fn ($supplierVariant) => $supplierVariant->availableStock()),
+                ])->all(),
+            ];
+        })->all();
     }
 
     /**

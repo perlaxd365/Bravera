@@ -219,6 +219,72 @@ class AgentToolsTest extends TestCase
         ]);
     }
 
+    public function test_envia_una_imagen_de_producto(): void
+    {
+        Http::fake([
+            '*' => Http::response(['messages' => [['id' => 'wamid.IMG-1']]], 200),
+        ]);
+
+        $conversation = $this->conversation();
+        $inbound = WaMessage::create([
+            'wa_conversation_id' => $conversation->id,
+            'wa_message_id' => 'wamid.IN-IMG',
+            'direction' => MessageDirection::INBOUND,
+            'type' => 'text',
+            'body' => 'Muéstrame el producto',
+            'status' => MessageStatus::RECEIVED,
+        ]);
+
+        $result = $this->tools()->call('wa_send_image', [
+            'message_id' => $inbound->id,
+            'image_url' => 'https://res.cloudinary.com/demo/image/upload/producto.jpg',
+            'caption' => 'Polo Brevare',
+        ]);
+
+        $outbound = WaMessage::query()->find($result['outbound_message_id']);
+
+        $this->assertSame('image', $outbound->type);
+        $this->assertSame(MessageStatus::SENT, $outbound->status);
+        $this->assertSame('wamid.IMG-1', $outbound->wa_message_id);
+
+        Http::assertSent(fn ($request) => $request['type'] === 'image'
+            && $request['image']['link'] === 'https://res.cloudinary.com/demo/image/upload/producto.jpg');
+    }
+
+    public function test_descarga_una_imagen_recibida_y_la_guarda(): void
+    {
+        $bytes = 'fake-image-bytes';
+
+        Http::fake([
+            '*graph.facebook.com*/MEDIA-123*' => Http::response([
+                'url' => 'https://lookaside.example.com/media-123',
+                'mime_type' => 'image/jpeg',
+            ], 200),
+            'https://lookaside.example.com/*' => Http::response($bytes, 200, ['Content-Type' => 'image/jpeg']),
+        ]);
+
+        $conversation = $this->conversation();
+        $inbound = WaMessage::create([
+            'wa_conversation_id' => $conversation->id,
+            'wa_message_id' => 'wamid.IN-MEDIA',
+            'direction' => MessageDirection::INBOUND,
+            'type' => 'image',
+            'media' => ['type' => 'image', 'id' => 'MEDIA-123'],
+            'status' => MessageStatus::RECEIVED,
+        ]);
+
+        $result = $this->tools()->call('wa_download_media', [
+            'message_id' => $inbound->id,
+            'include_base64' => true,
+        ]);
+
+        $this->assertSame(hash('sha256', $bytes), $result['hash']);
+        $this->assertFileExists($result['path']);
+        $this->assertSame($bytes, base64_decode($result['base64']));
+
+        @unlink($result['path']);
+    }
+
     public function test_dry_run_no_envia_nada_a_meta(): void
     {
         config()->set('ai_manager.dry_run', true);

@@ -32,11 +32,30 @@ class OutboxService
 
     public function queue(WaConversation $conversation, string $body): WaMessage
     {
+        return $this->queueOutbound($conversation, 'text', $body, null);
+    }
+
+    public function queueImage(WaConversation $conversation, string $imageUrl, ?string $caption = null): WaMessage
+    {
+        return $this->queueOutbound($conversation, 'image', $caption, ['link' => $imageUrl]);
+    }
+
+    public function queueImageFile(WaConversation $conversation, string $path, ?string $caption = null, string $mime = 'image/jpeg'): WaMessage
+    {
+        return $this->queueOutbound($conversation, 'image', $caption, ['path' => $path, 'mime' => $mime]);
+    }
+
+    /**
+     * @param  array<string, mixed>|null  $media
+     */
+    private function queueOutbound(WaConversation $conversation, string $type, ?string $body, ?array $media): WaMessage
+    {
         $message = WaMessage::create([
             'wa_conversation_id' => $conversation->id,
             'direction' => MessageDirection::OUTBOUND,
-            'type' => 'text',
+            'type' => $type,
             'body' => $body,
+            'media' => $media,
             'status' => MessageStatus::QUEUED,
         ]);
 
@@ -63,12 +82,23 @@ class OutboxService
             return;
         }
 
+        $type = $message->type;
         $body = trim((string) $message->body);
+        $media = is_array($message->media) ? $message->media : [];
 
-        if ($body === '') {
+        if ($type === 'text' && $body === '') {
             $message->update([
                 'status' => MessageStatus::SKIPPED,
                 'error' => 'Mensaje sin contenido.',
+            ]);
+
+            return;
+        }
+
+        if ($type === 'image' && blank($media['link'] ?? null) && blank($media['path'] ?? null)) {
+            $message->update([
+                'status' => MessageStatus::SKIPPED,
+                'error' => 'Imagen sin origen.',
             ]);
 
             return;
@@ -78,7 +108,7 @@ class OutboxService
             $message->update([
                 'status' => MessageStatus::SENT,
                 'sent_at' => now(),
-                'raw' => ['dry_run' => true, 'to' => $contact->wa_id, 'body' => $body],
+                'raw' => ['dry_run' => true, 'to' => $contact->wa_id, 'type' => $type, 'body' => $body],
                 'error' => null,
             ]);
 
@@ -88,7 +118,19 @@ class OutboxService
         }
 
         try {
-            $result = $this->client->sendText($this->numberKey($conversation), $contact->wa_id, $body);
+            $numberKey = $this->numberKey($conversation);
+            $to = $contact->wa_id;
+
+            if ($type === 'image') {
+                if (filled($media['link'] ?? null)) {
+                    $result = $this->client->sendImage($numberKey, $to, (string) $media['link'], $body !== '' ? $body : null);
+                } else {
+                    $mediaId = $this->client->uploadMedia($numberKey, (string) $media['path'], (string) ($media['mime'] ?? 'image/jpeg'));
+                    $result = $this->client->sendImageById($numberKey, $to, $mediaId, $body !== '' ? $body : null);
+                }
+            } else {
+                $result = $this->client->sendText($numberKey, $to, $body);
+            }
 
             $message->update([
                 'status' => MessageStatus::SENT,

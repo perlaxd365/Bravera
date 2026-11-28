@@ -8,8 +8,8 @@ use Illuminate\Support\Facades\Http;
 /**
  * Cliente mínimo de WhatsApp Business Cloud API.
  *
- * Solo cubre lo que necesita el agente: enviar texto, enviar plantilla y
- * marcar como leído. Cada número (comercial/admin) tiene su propio
+ * Cubre lo que necesita el agente: texto, plantilla, imágenes, descarga de
+ * medios y marcado de leído. Cada número (comercial/admin) tiene su propio
  * phone_number_id y token.
  */
 class CloudApiClient
@@ -74,6 +74,135 @@ class CloudApiClient
         ]);
     }
 
+    /**
+     * @return array{wa_message_id: ?string, raw: array<string, mixed>}
+     */
+    public function sendImage(string $numberKey, string $to, string $imageUrl, ?string $caption = null): array
+    {
+        $image = ['link' => $imageUrl];
+
+        if (is_string($caption) && trim($caption) !== '') {
+            $image['caption'] = mb_substr(trim($caption), 0, 1024);
+        }
+
+        return $this->send($numberKey, [
+            'messaging_product' => 'whatsapp',
+            'recipient_type' => 'individual',
+            'to' => $this->normalizeRecipient($to),
+            'type' => 'image',
+            'image' => $image,
+        ]);
+    }
+
+    /**
+     * @return array{wa_message_id: ?string, raw: array<string, mixed>}
+     */
+    public function sendImageById(string $numberKey, string $to, string $mediaId, ?string $caption = null): array
+    {
+        $image = ['id' => $mediaId];
+
+        if (is_string($caption) && trim($caption) !== '') {
+            $image['caption'] = mb_substr(trim($caption), 0, 1024);
+        }
+
+        return $this->send($numberKey, [
+            'messaging_product' => 'whatsapp',
+            'recipient_type' => 'individual',
+            'to' => $this->normalizeRecipient($to),
+            'type' => 'image',
+            'image' => $image,
+        ]);
+    }
+
+    public function uploadMedia(string $numberKey, string $filePath, string $mime = 'image/jpeg'): string
+    {
+        [$phoneNumberId, $token] = $this->credentials($numberKey);
+
+        if (! is_file($filePath)) {
+            throw new WhatsAppException('No se encontró el archivo a subir.');
+        }
+
+        $handle = fopen($filePath, 'rb');
+
+        if ($handle === false) {
+            throw new WhatsAppException('No se pudo abrir el archivo a subir.');
+        }
+
+        try {
+            $response = Http::withToken($token)
+                ->acceptJson()
+                ->timeout(60)
+                ->attach('file', $handle, basename($filePath))
+                ->post($this->mediaEndpoint($phoneNumberId), [
+                    'messaging_product' => 'whatsapp',
+                    'type' => $mime,
+                ]);
+        } finally {
+            if (is_resource($handle)) {
+                fclose($handle);
+            }
+        }
+
+        if ($response->failed()) {
+            throw new WhatsAppException('WhatsApp rechazó la subida de la imagen.', [
+                'status' => $response->status(),
+                'body' => $response->json() ?? $response->body(),
+            ]);
+        }
+
+        $mediaId = (string) ($response->json('id') ?? '');
+
+        if ($mediaId === '') {
+            throw new WhatsAppException('WhatsApp no devolvió el id de la imagen subida.');
+        }
+
+        return $mediaId;
+    }
+
+    /**
+     * @return array{bytes: string, mime: string, size: int}
+     */
+    public function downloadMedia(string $numberKey, string $mediaId): array
+    {
+        [, $token] = $this->credentials($numberKey);
+
+        $meta = Http::withToken($token)
+            ->acceptJson()
+            ->timeout(30)
+            ->get($this->graphUrl($mediaId));
+
+        if ($meta->failed()) {
+            throw new WhatsAppException('WhatsApp no devolvió la información del archivo.', [
+                'status' => $meta->status(),
+            ]);
+        }
+
+        $url = (string) ($meta->json('url') ?? '');
+        $mime = (string) ($meta->json('mime_type') ?? 'application/octet-stream');
+
+        if ($url === '') {
+            throw new WhatsAppException('WhatsApp no devolvió la URL del archivo.');
+        }
+
+        $binary = Http::withToken($token)
+            ->timeout(60)
+            ->get($url);
+
+        if ($binary->failed()) {
+            throw new WhatsAppException('No se pudo descargar el archivo de WhatsApp.', [
+                'status' => $binary->status(),
+            ]);
+        }
+
+        $bytes = $binary->body();
+
+        return [
+            'bytes' => $bytes,
+            'mime' => $mime,
+            'size' => strlen($bytes),
+        ];
+    }
+
     public function markRead(string $numberKey, string $waMessageId): void
     {
         $this->send($numberKey, [
@@ -95,7 +224,7 @@ class CloudApiClient
             ->acceptJson()
             ->asJson()
             ->timeout(20)
-            ->post($this->endpoint($phoneNumberId), $payload);
+            ->post($this->messagesEndpoint($phoneNumberId), $payload);
 
         if ($response->failed()) {
             throw new WhatsAppException('WhatsApp Cloud API rechazó el envío.', [
@@ -129,12 +258,22 @@ class CloudApiClient
         return [$phoneNumberId, $token];
     }
 
-    private function endpoint(string $phoneNumberId): string
+    private function messagesEndpoint(string $phoneNumberId): string
+    {
+        return $this->graphUrl($phoneNumberId.'/messages');
+    }
+
+    private function mediaEndpoint(string $phoneNumberId): string
+    {
+        return $this->graphUrl($phoneNumberId.'/media');
+    }
+
+    private function graphUrl(string $path): string
     {
         $base = rtrim((string) config('ai_manager.whatsapp.api_base', 'https://graph.facebook.com'), '/');
         $version = trim((string) config('ai_manager.whatsapp.graph_version', 'v21.0'), '/');
 
-        return "{$base}/{$version}/{$phoneNumberId}/messages";
+        return "{$base}/{$version}/".ltrim($path, '/');
     }
 
     private function normalizeRecipient(string $to): string

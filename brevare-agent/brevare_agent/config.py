@@ -39,6 +39,8 @@ class Config:
     llm_primary: str
     ollama_base_url: str
     ollama_model: str
+    vision_enabled: bool
+    vision_model: str
     deepseek_base_url: str
     deepseek_api_key: str
     deepseek_model: str
@@ -65,6 +67,8 @@ class Config:
             llm_primary=os.getenv("LLM_PRIMARY", "ollama").strip().lower() or "ollama",
             ollama_base_url=os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434/v1").rstrip("/"),
             ollama_model=os.getenv("OLLAMA_MODEL", "qwen2.5:7b-instruct").strip(),
+            vision_enabled=_bool(os.getenv("VISION_ENABLED"), True),
+            vision_model=os.getenv("OLLAMA_VISION_MODEL", "qwen2.5vl:7b").strip(),
             deepseek_base_url=os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com/v1").rstrip("/"),
             deepseek_api_key=os.getenv("DEEPSEEK_API_KEY", "").strip(),
             deepseek_model=os.getenv("DEEPSEEK_MODEL", "deepseek-chat").strip(),
