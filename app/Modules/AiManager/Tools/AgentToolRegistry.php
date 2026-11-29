@@ -752,9 +752,12 @@ class AgentToolRegistry
     private function paymentInfo(array $arguments): array
     {
         $payment = (array) config('ai_manager.payment', []);
-        $draft = isset($arguments['conversation_id'])
-            ? $this->drafts->get((int) $arguments['conversation_id'])
-            : null;
+        $draft = null;
+
+        if (isset($arguments['conversation_id'])) {
+            // Recalcula con los precios vigentes antes de mostrar el monto.
+            $draft = $this->drafts->update((int) $arguments['conversation_id'], []);
+        }
 
         $yape = preg_replace('/\D+/', '', (string) ($payment['yape'] ?? '')) ?? '';
         $yapeDisplay = strlen($yape) === 9

@@ -81,6 +81,7 @@ class AgentOrchestrator:
             "image_sent": False,
             "ticket_text": "",
             "history": item.get("history") or [],
+            "contact_name": (item.get("contact") or {}).get("name") or "",
         }
 
         prebuilt_text, extra_messages = self._handle_media(item, run_id, conversation_id, mode)
@@ -342,6 +343,15 @@ class AgentOrchestrator:
 
         return "", [{"role": "system", "content": content}]
 
+    def _greeting(self, context: dict[str, Any]) -> str:
+        name = str(context.get("contact_name") or "").strip()
+        first = name.split(" ")[0] if name else ""
+
+        if first and len(first) <= 30 and "@" not in first and not first.isdigit():
+            return f"Hola {first} 👋\n\n"
+
+        return ""
+
     def _recent_product_card_sent(self, context: dict[str, Any]) -> bool:
         for entry in reversed(context.get("history") or []):
             if not isinstance(entry, dict) or entry.get("direction") != "outbound":
@@ -499,7 +509,8 @@ class AgentOrchestrator:
             return ""
 
         return (
-            f"🪟 *{name}*\n\n"
+            self._greeting(context)
+            + f"🪟 *{name}*\n\n"
             "Limpia los dos lados del vidrio al mismo tiempo. Sin escalera, sin esfuerzo y sin contratar a nadie.\n\n"
             "Elige tu oferta 👇\n"
             f"• 1 unidad: {price}\n"
@@ -638,9 +649,12 @@ class AgentOrchestrator:
             or "magnetic" in name.lower()
         )
 
+        greeting = self._greeting(context)
+
         if is_limpia:
             body = (
-                f"🪟 *{name}*\n\n"
+                greeting
+                + f"🪟 *{name}*\n\n"
                 "Limpia los dos lados del vidrio al mismo tiempo. Sin escalera, sin esfuerzo y sin contratar a nadie.\n\n"
                 "Elige tu oferta 👇\n"
                 f"• 1 unidad: {price}\n"
@@ -655,7 +669,8 @@ class AgentOrchestrator:
             ]
         else:
             body = (
-                f"*{name}*\n\n"
+                greeting
+                + f"*{name}*\n\n"
                 f"Precio: {price}\n\n"
                 "¿Te lo reservo? Elige una opción:"
             )
