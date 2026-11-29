@@ -254,7 +254,8 @@ class OrderFlowTest extends TestCase
         $this->assertStringContainsString('César Baca', $info['message']);
         $this->assertStringContainsString('Monto a pagar: S/ 49.90', $info['message']);
         $this->assertStringContainsString('Envío por Shalom', $info['message']);
-        $this->assertStringContainsString('S/ 7 a S/ 10', $info['message']);
+        $this->assertStringContainsString('se paga al recoger', $info['message']);
+        $this->assertStringNotContainsString('S/ 7 a S/ 10', $info['message']);
     }
 
     public function test_el_ticket_publico_funciona_con_url_firmada(): void

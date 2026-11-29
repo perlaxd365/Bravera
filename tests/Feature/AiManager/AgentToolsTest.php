@@ -276,11 +276,10 @@ class AgentToolsTest extends TestCase
         $result = $this->tools()->call('order_tracking', ['conversation_id' => $conversation->id]);
 
         $this->assertTrue($result['found']);
-        $this->assertFalse($result['is_shipped']);
         $this->assertSame('TRACK-DESPACHO', $result['order_number']);
-        $this->assertStringContainsString('despacho', $result['message']);
         $this->assertStringContainsString('seguimiento', $result['message']);
         $this->assertStringContainsString('DNI', $result['message']);
+        $this->assertStringNotContainsString('despacho', $result['message']);
     }
 
     public function test_estado_del_pedido_encuentra_telefono_local_de_panel(): void
@@ -301,7 +300,6 @@ class AgentToolsTest extends TestCase
 
         $this->assertTrue($result['found']);
         $this->assertSame('TRACK-LOCAL', $result['order_number']);
-        $this->assertFalse($result['is_shipped']);
     }
 
     public function test_estado_del_pedido_enviado_muestra_url_de_seguimiento(): void
@@ -321,7 +319,6 @@ class AgentToolsTest extends TestCase
         $result = $this->tools()->call('order_tracking', ['conversation_id' => $conversation->id]);
 
         $this->assertTrue($result['found']);
-        $this->assertTrue($result['is_shipped']);
         $this->assertStringContainsString('seguimiento', $result['message']);
         $this->assertStringContainsString('DNI', $result['message']);
     }

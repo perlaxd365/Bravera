@@ -94,6 +94,20 @@ class AgentOrchestrator:
 
         card_only = bool(context.get("card_only"))
 
+        if not prebuilt_text and self._is_motorizado_request(item):
+            self._safe_tool(
+                "wa_request_handoff",
+                {
+                    "conversation_id": conversation_id,
+                    "reason": "El cliente pidió envío por motorizado; calcular el costo del envío.",
+                },
+                run_id,
+            )
+            prebuilt_text = (
+                "Para envío por motorizado, te paso con un asesor para que calcule el costo del envío. "
+                "En breve te escribe."
+            )
+
         if not prebuilt_text and not card_only and self._config.ignore_personal and self._is_personal(item):
             contact = item.get("contact") or {}
             tracking = self._safe_tool("order_tracking", {"conversation_id": conversation_id}, run_id)
@@ -343,6 +357,17 @@ class AgentOrchestrator:
 
         return "", [{"role": "system", "content": content}]
 
+    def _is_motorizado_request(self, item: dict[str, Any]) -> bool:
+        body = ((item.get("message") or {}).get("body") or "").lower()
+
+        if not body:
+            return False
+
+        return any(word in body for word in (
+            "motorizado", "a domicilio", "a mi casa", "delivery",
+            "envío a casa", "envio a casa", "envíen a mi casa", "envien a mi casa",
+        ))
+
     def _greeting(self, context: dict[str, Any]) -> str:
         name = str(context.get("contact_name") or "").strip()
         first = name.split(" ")[0] if name else ""
@@ -516,7 +541,7 @@ class AgentOrchestrator:
             f"• 1 unidad: {price}\n"
             "• 2 unidades: S/ 44\n"
             "• Por mayor: S/ 22.90 c/u (desde 3)\n\n"
-            "🚚 Envío por Shalom: se paga al recoger (S/ 7 a S/ 10 máx.).\n\n"
+            "🚚 Envío por Shalom: se paga al recoger.\n\n"
             "¿Te reservo 1, 2 o al por mayor?"
         )
 
@@ -660,7 +685,7 @@ class AgentOrchestrator:
                 f"• 1 unidad: {price}\n"
                 "• 2 unidades: S/ 44\n"
                 "• Por mayor: S/ 22.90 c/u (desde 3)\n\n"
-                "🚚 Envío por Shalom: se paga al recoger (S/ 7 a S/ 10 máx.)."
+                "🚚 Envío por Shalom: se paga al recoger."
             )
             buttons = [
                 {"id": "qty:1", "title": "1 unidad"},

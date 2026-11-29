@@ -782,7 +782,7 @@ class AgentToolRegistry
             $lines[] = 'Monto a pagar: '.$draft['total_formatted'];
         }
 
-        $lines[] = '🚚 Envío por Shalom: se paga al recoger (S/ 7 a S/ 10 máx.)';
+        $lines[] = '🚚 Envío por Shalom: se paga al recoger';
 
         return [
             'bank' => $payment['bank'] ?? null,
@@ -907,26 +907,12 @@ class AgentToolRegistry
         }
 
         $trackingUrl = route('store.tracking');
-        $shipped = in_array($order->status, [
-            OrderStatus::SHIPPED,
-            OrderStatus::DELIVERED,
-            OrderStatus::COMPLETED,
-        ], true);
-
-        $message = match ($order->status) {
-            OrderStatus::SHIPPED => 'Tu pedido ya está en camino. Puedes ver el seguimiento en '.$trackingUrl.' ingresando tu DNI.',
-            OrderStatus::DELIVERED, OrderStatus::COMPLETED => 'Tu pedido ya llegó a la agencia Shalom. Puedes ver el detalle en '.$trackingUrl.' ingresando tu DNI.',
-            default => 'Tu pedido está en despacho y empaquetándose. Puedes estar atento al seguimiento en '.$trackingUrl.' ingresando tu DNI.',
-        };
 
         return [
             'found' => true,
             'order_number' => $order->order_number,
-            'status' => $order->status->value,
-            'status_label' => $order->status->label(),
-            'is_shipped' => $shipped,
             'tracking_url' => $trackingUrl,
-            'message' => $message,
+            'message' => 'Puedes ver el estado de tu pedido aquí: '.$trackingUrl.' ingresando tu DNI.',
         ];
     }
 

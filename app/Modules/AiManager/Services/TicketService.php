@@ -39,7 +39,7 @@ class TicketService
             ])));
 
             $lines[] = 'Agencia Shalom: '.$location;
-            $lines[] = 'Envío Shalom: se paga al recoger (S/ 7 a S/ 10 máx.)';
+            $lines[] = 'Envío Shalom: se paga al recoger';
         }
 
         if ($dni) {
