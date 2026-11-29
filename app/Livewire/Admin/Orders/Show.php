@@ -15,14 +15,46 @@ use App\Models\SupplierPayment;
 use App\Modules\Ordering\Events\OrderStatusChanged;
 use App\Modules\Ordering\Services\OrderCancellationService;
 use App\Modules\Payments\Services\RefundService;
+use App\Services\ShalomTrackingService;
 use InvalidArgumentException;
 use Livewire\Attributes\Layout;
 use Livewire\Component;
+use Livewire\WithFileUploads;
 
 #[Layout('admin.layouts.app')]
 class Show extends Component
 {
+    use WithFileUploads;
+
     public Order $order;
+
+    public string $manualAmount = '';
+
+    public string $manualMethod = 'yape';
+
+    public string $manualReference = '';
+
+    public $manualVoucher = null;
+
+    public bool $showManualPaymentForm = false;
+
+    public ?int $editingPaymentId = null;
+
+    public string $editPaymentAmount = '';
+
+    public string $editPaymentMethod = 'yape';
+
+    public string $editPaymentReference = '';
+
+    public string $shalomNumber = '';
+
+    public string $shalomCode = '';
+
+    public ?array $shalomTracking = null;
+
+    public ?string $shalomTrackingError = null;
+
+    public string $shalomStageOverride = '';
 
     public string $currentStatus = '';
 
@@ -76,6 +108,318 @@ class Show extends Component
             $this->trackingCode[$so->id] = $so->tracking_code ?? '';
             $this->paymentMethod[$so->id] = 'transferencia';
         }
+
+        $this->shalomNumber = (string) ($order->shalom_order_number ?? '');
+        $this->shalomCode = (string) ($order->shalom_order_code ?? '');
+        $this->shalomStageOverride = (string) ($order->shalom_stage_override ?? '');
+
+        if ($this->shalomNumber !== '' && $this->shalomCode !== '') {
+            $this->refreshShalomTracking(app(ShalomTrackingService::class));
+        }
+    }
+
+    public function refreshShalomTracking(ShalomTrackingService $service): void
+    {
+        $this->shalomTrackingError = null;
+
+        if (! $this->order->shalom_order_number || ! $this->order->shalom_order_code) {
+            $this->shalomTracking = null;
+
+            return;
+        }
+
+        if ($this->order->shalom_stage_override) {
+            $this->shalomTracking = $service->manual(
+                $this->order->shalom_stage_override,
+                $this->order->shalom_order_number,
+                $this->order->shalom_order_code,
+                $this->order->shalom_tracking
+            );
+
+            return;
+        }
+
+        $result = $service->track($this->order->shalom_order_number, $this->order->shalom_order_code);
+
+        if ($result === null) {
+            // Shalom cambió su API y ahora exige iniciar sesión. Mostramos el
+            // estado inicial (o el del pedido) en lugar de un error.
+            $cached = $this->order->shalom_tracking;
+
+            if (is_array($cached) && ! empty($cached)) {
+                $this->shalomTracking = $cached;
+                $this->shalomTrackingError = 'Se muestra el último estado guardado del seguimiento.';
+
+                return;
+            }
+
+            $stage = in_array($this->order->status->value, ['delivered', 'completed'], true) ? 'entregado' : 'origen';
+            $this->shalomTracking = $service->manual(
+                $stage,
+                $this->order->shalom_order_number,
+                $this->order->shalom_order_code
+            );
+            $this->shalomTrackingError = 'Estado inicial. Shalom ahora requiere iniciar sesión para actualizar; si el pedido ya avanzó, fija el estado real abajo.';
+
+            return;
+        }
+
+        $this->shalomTracking = $result;
+
+        $this->order->update([
+            'shalom_tracking' => $result,
+            'shalom_tracking_checked_at' => now(),
+            'shalom_arrived_at' => in_array($result['stage'], ['destino', 'entregado'], true) && ! $this->order->shalom_arrived_at
+                ? now()
+                : $this->order->shalom_arrived_at,
+        ]);
+
+        $this->order->refresh();
+    }
+
+    public function updatedShalomNumber($value): void
+    {
+        $this->shalomNumber = substr(preg_replace('/\D+/', '', (string) $value) ?? '', 0, 10);
+    }
+
+    public function updatedShalomCode($value): void
+    {
+        $this->shalomCode = substr(
+            strtoupper(preg_replace('/[^A-Za-z0-9]+/', '', (string) $value) ?? ''),
+            0,
+            4
+        );
+    }
+
+    public function saveShalomTracking(): void
+    {
+        $this->validate([
+            'shalomNumber' => ['nullable', 'digits_between:8,10'],
+            'shalomCode' => ['nullable', 'regex:/^[A-Z0-9]{4}$/'],
+        ], [
+            'shalomNumber.digits_between' => 'El N° de orden debe tener entre 8 y 10 dígitos.',
+            'shalomCode.regex' => 'El código debe tener 4 caracteres (letras/números).',
+        ]);
+
+        $this->order->update([
+            'shalom_order_number' => $this->shalomNumber !== '' ? $this->shalomNumber : null,
+            'shalom_order_code' => $this->shalomCode !== '' ? $this->shalomCode : null,
+        ]);
+
+        $this->order->refresh();
+        $this->dispatch('notify', ['type' => 'success', 'message' => 'Datos de seguimiento Shalom guardados.']);
+
+        if ($this->shalomNumber !== '' && $this->shalomCode !== '') {
+            $this->refreshShalomTracking(app(ShalomTrackingService::class));
+        }
+    }
+
+    public function saveShalomStage(): void
+    {
+        $this->validate([
+            'shalomStageOverride' => ['nullable', 'in:origen,transito,destino,entregado'],
+        ], [
+            'shalomStageOverride.in' => 'Elige un estado Shalom válido.',
+        ]);
+
+        $stage = $this->shalomStageOverride !== '' ? $this->shalomStageOverride : null;
+        $service = app(ShalomTrackingService::class);
+
+        if ($stage === null) {
+            $this->order->update(['shalom_stage_override' => null]);
+            $this->order->refresh();
+            $this->refreshShalomTracking($service);
+            $this->dispatch('notify', ['type' => 'success', 'message' => 'Estado Shalom en automático.']);
+
+            return;
+        }
+
+        $tracking = $service->manual(
+            $stage,
+            $this->order->shalom_order_number,
+            $this->order->shalom_order_code,
+            $this->order->shalom_tracking
+        );
+
+        $this->order->update([
+            'shalom_stage_override' => $stage,
+            'shalom_tracking' => $tracking,
+            'shalom_tracking_checked_at' => now(),
+            'shalom_arrived_at' => in_array($stage, ['destino', 'entregado'], true)
+                ? ($this->order->shalom_arrived_at ?? now())
+                : null,
+        ]);
+
+        $this->order->refresh();
+        $this->shalomTracking = $tracking;
+        $this->shalomTrackingError = null;
+        $this->dispatch('notify', ['type' => 'success', 'message' => 'Estado Shalom actualizado.']);
+    }
+
+    public function addManualPayment(): void
+    {
+        if (! $this->order->isInternal()) {
+            return;
+        }
+
+        $this->validate([
+            'manualAmount' => ['required', 'numeric', 'min:0.01'],
+            'manualMethod' => ['required', 'in:yape,plin,transferencia'],
+            'manualReference' => ['nullable', 'string', 'max:120'],
+            'manualVoucher' => ['nullable', 'image', 'max:4096'],
+        ], [
+            'manualAmount.required' => 'Ingresa el monto del abono.',
+            'manualAmount.min' => 'El abono debe ser mayor a cero.',
+            'manualMethod.required' => 'Elige el medio de pago.',
+        ]);
+
+        $amount = round((float) $this->manualAmount, 2);
+        $balance = $this->order->balanceDue();
+
+        if ($amount > $balance + 0.001) {
+            $this->addError('manualAmount', 'El abono supera el saldo pendiente (S/ '.number_format($balance, 2).').');
+
+            return;
+        }
+
+        $voucherPath = $this->manualVoucher ? $this->manualVoucher->store('abonos', 'local') : null;
+
+        Payment::create([
+            'order_id' => $this->order->id,
+            'user_id' => auth()->id(),
+            'gateway' => 'manual',
+            'method' => $this->manualMethod,
+            'amount' => $amount,
+            'currency' => 'PEN',
+            'status' => PaymentStatus::PAID,
+            'paid_at' => now(),
+            'raw_response' => [
+                'reference' => $this->manualReference ?: null,
+                'voucher_path' => $voucherPath,
+                'created_by' => auth()->id(),
+            ],
+        ]);
+
+        $this->order->refresh();
+        $paid = $this->order->amountPaid();
+
+        $this->order->update([
+            'payment_status' => $paid >= (float) $this->order->total ? PaymentStatus::PAID : PaymentStatus::PENDING,
+            'paid_at' => $paid >= (float) $this->order->total ? ($this->order->paid_at ?? now()) : null,
+        ]);
+
+        $this->reset(['manualAmount', 'manualReference', 'manualVoucher']);
+        $this->showManualPaymentForm = false;
+        $this->order->refresh();
+
+        $this->dispatch('notify', ['type' => 'success', 'message' => 'Abono registrado correctamente.']);
+    }
+
+    public function editPayment(int $paymentId): void
+    {
+        if (! $this->order->isInternal()) {
+            return;
+        }
+
+        $payment = $this->order->payments()->find($paymentId);
+
+        if (! $payment) {
+            return;
+        }
+
+        $this->editingPaymentId = $payment->id;
+        $this->editPaymentAmount = number_format((float) $payment->amount, 2, '.', '');
+        $this->editPaymentMethod = (string) ($payment->method ?: 'yape');
+        $this->editPaymentReference = (string) ($payment->raw_response['reference'] ?? '');
+        $this->resetValidation();
+    }
+
+    public function cancelEditPayment(): void
+    {
+        $this->editingPaymentId = null;
+        $this->editPaymentAmount = '';
+        $this->editPaymentReference = '';
+        $this->resetValidation();
+    }
+
+    public function updatePayment(): void
+    {
+        if (! $this->order->isInternal() || ! $this->editingPaymentId) {
+            return;
+        }
+
+        $payment = $this->order->payments()->find($this->editingPaymentId);
+
+        if (! $payment) {
+            $this->cancelEditPayment();
+
+            return;
+        }
+
+        $this->validate([
+            'editPaymentAmount' => ['required', 'numeric', 'min:0.01'],
+            'editPaymentMethod' => ['required', 'in:yape,plin,transferencia'],
+            'editPaymentReference' => ['nullable', 'string', 'max:120'],
+        ]);
+
+        $amount = round((float) $this->editPaymentAmount, 2);
+
+        $otherPaid = round((float) $this->order->payments()
+            ->where('status', PaymentStatus::PAID->value)
+            ->where('id', '<>', $payment->id)
+            ->sum('amount'), 2);
+
+        $maxAmount = round((float) $this->order->total - $otherPaid, 2);
+
+        if ($amount > $maxAmount + 0.001) {
+            $this->addError('editPaymentAmount', 'El abono supera el total permitido (S/ '.number_format(max(0, $maxAmount), 2).').');
+
+            return;
+        }
+
+        $raw = (array) $payment->raw_response;
+        $raw['reference'] = $this->editPaymentReference ?: null;
+
+        $payment->update([
+            'amount' => $amount,
+            'method' => $this->editPaymentMethod,
+            'raw_response' => $raw,
+        ]);
+
+        $this->cancelEditPayment();
+        $this->syncInternalPaymentStatus();
+        $this->dispatch('notify', ['type' => 'success', 'message' => 'Abono actualizado.']);
+    }
+
+    public function deletePayment(int $paymentId): void
+    {
+        if (! $this->order->isInternal()) {
+            return;
+        }
+
+        $payment = $this->order->payments()->find($paymentId);
+
+        if (! $payment) {
+            return;
+        }
+
+        $payment->delete();
+        $this->cancelEditPayment();
+        $this->syncInternalPaymentStatus();
+        $this->dispatch('notify', ['type' => 'success', 'message' => 'Abono eliminado.']);
+    }
+
+    private function syncInternalPaymentStatus(): void
+    {
+        $this->order->refresh();
+        $paid = $this->order->amountPaid();
+
+        $this->order->update([
+            'payment_status' => $paid >= (float) $this->order->total ? PaymentStatus::PAID : PaymentStatus::PENDING,
+            'paid_at' => $paid >= (float) $this->order->total ? ($this->order->paid_at ?? now()) : null,
+        ]);
+
+        $this->order->refresh();
     }
 
     public function updateStatus(): void

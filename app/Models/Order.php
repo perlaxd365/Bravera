@@ -14,6 +14,14 @@ class Order extends Model
 {
     protected $fillable = [
         'order_number',
+        'source',
+        'shalom_order_number',
+        'shalom_order_code',
+        'shalom_tracking',
+        'shalom_stage_override',
+        'shalom_tracking_checked_at',
+        'shalom_arrived_at',
+        'created_by',
         'user_id',
         'cart_id',
         'status',
@@ -66,6 +74,9 @@ class Order extends Model
             'cost_total' => 'decimal:2',
             'customer_snapshot' => 'array',
             'address_snapshot' => 'array',
+            'shalom_tracking' => 'array',
+            'shalom_tracking_checked_at' => 'datetime',
+            'shalom_arrived_at' => 'datetime',
             'marketing_consent' => 'boolean',
             'meta_purchase_sent_at' => 'datetime',
             'points_earned' => 'integer',
@@ -143,6 +154,32 @@ class Order extends Model
     public function margin(): float
     {
         return round($this->total - $this->cost_total, 2);
+    }
+
+    /**
+     * Pedido tomado en el panel (no viene de la tienda web).
+     */
+    public function isInternal(): bool
+    {
+        return $this->source === 'internal';
+    }
+
+    /**
+     * Total abonado con pagos acreditados (manuales o de pasarela).
+     */
+    public function amountPaid(): float
+    {
+        return round((float) $this->payments()
+            ->where('status', PaymentStatus::PAID->value)
+            ->sum('amount'), 2);
+    }
+
+    /**
+     * Saldo pendiente del pedido.
+     */
+    public function balanceDue(): float
+    {
+        return round(max(0, (float) $this->total - $this->amountPaid()), 2);
     }
 
     public function scopeStatus(Builder $query, OrderStatus $status): Builder

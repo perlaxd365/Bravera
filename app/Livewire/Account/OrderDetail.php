@@ -3,6 +3,7 @@
 namespace App\Livewire\Account;
 
 use App\Models\Order;
+use App\Services\ShalomTrackingService;
 use Livewire\Attributes\Layout;
 use Livewire\Component;
 
@@ -10,6 +11,8 @@ use Livewire\Component;
 class OrderDetail extends Component
 {
     public ?Order $order = null;
+
+    public ?array $shalomTracking = null;
 
     public function mount(?Order $order): void
     {
@@ -26,6 +29,40 @@ class OrderDetail extends Component
 
         if ($this->order->user_id !== auth()->id()) {
             abort(403);
+        }
+
+        if ($this->order->shalom_stage_override) {
+            $this->shalomTracking = app(ShalomTrackingService::class)->manual(
+                $this->order->shalom_stage_override,
+                $this->order->shalom_order_number,
+                $this->order->shalom_order_code,
+                $this->order->shalom_tracking
+            );
+        } elseif ($this->order->shalom_order_number && $this->order->shalom_order_code) {
+            $fresh = app(ShalomTrackingService::class)->track(
+                $this->order->shalom_order_number,
+                $this->order->shalom_order_code
+            );
+
+            $tracking = $fresh ?? $this->order->shalom_tracking;
+
+            if (! is_array($tracking)) {
+                $stage = in_array($this->order->status->value, ['delivered', 'completed'], true) ? 'entregado' : 'origen';
+                $tracking = app(ShalomTrackingService::class)->manual(
+                    $stage,
+                    $this->order->shalom_order_number,
+                    $this->order->shalom_order_code
+                );
+            }
+
+            $this->shalomTracking = $tracking;
+
+            if (is_array($fresh)) {
+                $this->order->updateQuietly([
+                    'shalom_tracking' => $fresh,
+                    'shalom_tracking_checked_at' => now(),
+                ]);
+            }
         }
     }
 
