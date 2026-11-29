@@ -77,7 +77,11 @@ class AgentOrchestrator:
 
         started = time.monotonic()
         message_id = int(message["id"])
-        context: dict[str, Any] = {"image_sent": False, "ticket_text": ""}
+        context: dict[str, Any] = {
+            "image_sent": False,
+            "ticket_text": "",
+            "history": item.get("history") or [],
+        }
 
         prebuilt_text, extra_messages = self._handle_media(item, run_id, conversation_id, mode)
 
@@ -338,6 +342,20 @@ class AgentOrchestrator:
 
         return "", [{"role": "system", "content": content}]
 
+    def _recent_product_card_sent(self, context: dict[str, Any]) -> bool:
+        for entry in reversed(context.get("history") or []):
+            if not isinstance(entry, dict) or entry.get("direction") != "outbound":
+                continue
+
+            text = (entry.get("body") or "").lower()
+
+            if "limpiavidrios" in text or "elige tu oferta" in text or "por mayor" in text:
+                return True
+
+            break
+
+        return False
+
     def _strong_personal(self, body: str) -> bool:
         lower = body.lower()
 
@@ -441,6 +459,15 @@ class AgentOrchestrator:
         )
 
         if not any(keyword in body for keyword in keywords):
+            return ""
+
+        if any(word in body for word in (
+            "gracias", "estaré en contacto", "estare en contacto",
+            "luego", "después", "despues", "no por ahora",
+        )):
+            return ""
+
+        if self._recent_product_card_sent(context):
             return ""
 
         draft = self._safe_tool("order_draft_get", {"conversation_id": conversation_id}, run_id)
@@ -587,7 +614,7 @@ class AgentOrchestrator:
     ) -> None:
         """Envía una tarjeta del producto con botones cuando hay un único resultado."""
 
-        if context.get("image_sent"):
+        if context.get("image_sent") or self._recent_product_card_sent(context):
             return
 
         products = result if isinstance(result, list) else []

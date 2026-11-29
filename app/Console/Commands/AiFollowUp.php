@@ -119,8 +119,8 @@ class AiFollowUp extends Command
         $greeting = $name !== '' ? 'Hola '.$name : 'Hola';
 
         return $greeting." 👋 Vi que te interesó el Limpiavidrios Magnético Doble Cara.\n\n"
-            ."Hoy está S/ 22.90 (2 unidades por S/ 43) y el envío por Shalom se paga al recoger (S/ 7 a S/ 10 máx.).\n\n"
-            .'Es uno de los más pedidos y quedan las últimas unidades disponibles. ¿Te reservo 1 o 2? '
+            ."Hoy está S/ 23.90 (2 unidades por S/ 44; por mayor S/ 22.90 c/u desde 3) y el envío por Shalom se paga al recoger (S/ 7 a S/ 10 máx.).\n\n"
+            .'Es uno de los más pedidos y quedan las últimas unidades disponibles. ¿Te reservo 1, 2 o al por mayor? '
             .'Solo necesito tu DNI y la agencia Shalom de tu ciudad.';
     }
 }
