@@ -242,6 +242,15 @@ class OrderDraftService
     private function present(array $draft): array
     {
         $quantity = max((int) ($draft['quantity'] ?? 1), 1);
+
+        if (filled($draft['variant_id'] ?? null)) {
+            $variant = ProductVariant::query()->find((int) $draft['variant_id']);
+
+            if ($variant !== null) {
+                $draft['unit_price'] = round($variant->unitPriceForQuantity($quantity), 2);
+            }
+        }
+
         $unitPrice = (float) ($draft['unit_price'] ?? 0);
         $total = round($unitPrice * $quantity, 2);
 
