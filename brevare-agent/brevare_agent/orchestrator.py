@@ -89,6 +89,20 @@ class AgentOrchestrator:
         if not prebuilt_text:
             prebuilt_text = self._prebuilt_payment_text(item, run_id, conversation_id)
 
+        if not prebuilt_text and self._is_price_question(item) and self._recent_product_card_sent(context):
+            self._mcp.call_tool("wa_mark_read", {"message_id": message_id})
+            self._mcp.call_tool("wa_complete_run", {
+                "run_id": run_id,
+                "provider": "system",
+                "model": "",
+                "tokens_in": 0,
+                "tokens_out": 0,
+                "cost": 0,
+                "latency_ms": 0,
+            })
+            logger.info("Precio ya visible en la tarjeta; se omite respuesta run=%s", run_id)
+            return
+
         if not prebuilt_text:
             prebuilt_text = self._prebuilt_product_info(item, run_id, conversation_id, message_id, context)
 
@@ -378,18 +392,42 @@ class AgentOrchestrator:
         return ""
 
     def _recent_product_card_sent(self, context: dict[str, Any]) -> bool:
-        for entry in reversed(context.get("history") or []):
-            if not isinstance(entry, dict) or entry.get("direction") != "outbound":
-                continue
+        outbound = [
+            entry
+            for entry in (context.get("history") or [])
+            if isinstance(entry, dict) and entry.get("direction") == "outbound"
+        ]
 
+        for entry in outbound[-6:]:
             text = (entry.get("body") or "").lower()
 
             if "limpiavidrios" in text or "elige tu oferta" in text or "por mayor" in text:
                 return True
 
-            break
-
         return False
+
+    def _is_price_question(self, item: dict[str, Any]) -> bool:
+        body = ((item.get("message") or {}).get("body") or "").lower().strip()
+
+        if not body or len(body) > 45:
+            return False
+
+        price_words = (
+            "precio", "precios", "cuanto cuesta", "cuánto cuesta",
+            "cuanto sale", "cuánto sale", "cuanto es", "cuánto es",
+            "cuanto esta", "cuánto está", "stock", "disponible", "hay stock",
+        )
+
+        if not any(word in body for word in price_words):
+            return False
+
+        other_intents = (
+            "envio", "envío", "delivery", "agencia", "ciudad", "provincia",
+            "domicilio", "motorizado", "pago", "yape", "plin", "pedido",
+            "comprar", "reservar",
+        )
+
+        return not any(word in body for word in other_intents)
 
     def _strong_personal(self, body: str) -> bool:
         lower = body.lower()
@@ -637,6 +675,10 @@ class AgentOrchestrator:
 
         if name == "catalog_search":
             self._maybe_send_product_image(result, conversation_id, message_id, run_id, context)
+
+        if name in {"wa_send_buttons", "wa_send_agency_list", "wa_send_image"}:
+            if not (isinstance(result, dict) and result.get("error")):
+                context["card_only"] = True
 
         return result
 
