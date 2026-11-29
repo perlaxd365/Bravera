@@ -58,6 +58,13 @@ class AiFollowUp extends Command
             }
 
             $body = (string) $last->body;
+
+            if (str_contains($body, 'Datos para el pago')
+                || str_contains($body, 'Monto a pagar')
+                || str_contains($body, 'Yape / Plin')) {
+                continue;
+            }
+
             $isDetail = str_contains($body, 'Limpiavidrios')
                 || str_contains($body, 'Precio:')
                 || $last->type === 'image';
