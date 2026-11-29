@@ -638,20 +638,41 @@ class AgentOrchestrator:
                 {"id": "info", "title": "Más info"},
             ]
 
+        video = product.get("video")
+        payload = {
+            "conversation_id": conversation_id,
+            "body": body,
+            "buttons": buttons,
+            "footer": "Envío Shalom se paga al recoger",
+            "run_id": run_id,
+        }
+
+        if video:
+            payload["video_url"] = video
+        else:
+            payload["image_url"] = image
+
         try:
-            self._mcp.call_tool("wa_send_buttons", {
-                "conversation_id": conversation_id,
-                "body": body,
-                "image_url": image,
-                "buttons": buttons,
-                "footer": "Envío Shalom se paga al recoger",
-                "run_id": run_id,
-            })
+            self._mcp.call_tool("wa_send_buttons", payload)
             context["image_sent"] = True
             context["card_only"] = True
-            logger.info("Tarjeta de producto enviada con botones: %s", name)
+            logger.info("Tarjeta de producto enviada con video/botones: %s", name)
         except (ToolError, McpError) as exc:
             logger.warning("No se pudo enviar la tarjeta del producto: %s", exc)
+
+            if video:
+                payload.pop("video_url", None)
+                payload["image_url"] = image
+
+                try:
+                    self._mcp.call_tool("wa_send_buttons", payload)
+                    context["image_sent"] = True
+                    context["card_only"] = True
+                    logger.info("Tarjeta con imagen enviada (video no disponible): %s", name)
+
+                    return
+                except (ToolError, McpError) as image_card_exc:
+                    logger.warning("Tampoco se pudo enviar la tarjeta con imagen: %s", image_card_exc)
 
             try:
                 self._mcp.call_tool("wa_send_image", {

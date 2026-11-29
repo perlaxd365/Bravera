@@ -186,6 +186,7 @@ class AgentToolRegistry
                     ],
                 ],
                 'image_url' => ['type' => 'string', 'maxLength' => 1000],
+                'video_url' => ['type' => 'string', 'maxLength' => 1000],
                 'footer' => ['type' => 'string', 'maxLength' => 60],
             ], ['conversation_id', 'body', 'buttons']),
 
@@ -644,6 +645,7 @@ class AgentToolRegistry
             $buttons,
             isset($arguments['image_url']) ? (string) $arguments['image_url'] : null,
             isset($arguments['footer']) ? (string) $arguments['footer'] : null,
+            isset($arguments['video_url']) ? (string) $arguments['video_url'] : null,
         );
 
         return [

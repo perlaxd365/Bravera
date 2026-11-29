@@ -333,6 +333,7 @@ class StoreInsightService
                 'stock' => $product->availableStock(),
                 'in_stock' => $product->hasStock(),
                 'image' => $product->coverImage(),
+                'video' => $product->meta_ad_video_url ?: $product->video_url,
                 'url' => url('/producto/'.$product->slug),
                 'default_variant' => $default !== null ? [
                     'id' => $default->id,

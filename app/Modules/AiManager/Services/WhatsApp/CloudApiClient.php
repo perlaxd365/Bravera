@@ -128,6 +128,7 @@ class CloudApiClient
         ?string $imageUrl = null,
         ?string $headerText = null,
         ?string $footer = null,
+        ?string $videoUrl = null,
     ): array {
         $interactive = [
             'type' => 'button',
@@ -146,7 +147,9 @@ class CloudApiClient
             ],
         ];
 
-        if (is_string($imageUrl) && $imageUrl !== '') {
+        if (is_string($videoUrl) && $videoUrl !== '') {
+            $interactive['header'] = ['type' => 'video', 'video' => ['link' => $videoUrl]];
+        } elseif (is_string($imageUrl) && $imageUrl !== '') {
             $interactive['header'] = ['type' => 'image', 'image' => ['link' => $imageUrl]];
         } elseif (is_string($headerText) && trim($headerText) !== '') {
             $interactive['header'] = ['type' => 'text', 'text' => mb_substr(trim($headerText), 0, 60)];

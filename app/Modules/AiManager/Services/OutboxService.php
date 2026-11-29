@@ -48,12 +48,13 @@ class OutboxService
     /**
      * @param  array<int, array{id: string, title: string}>  $buttons
      */
-    public function queueButtons(WaConversation $conversation, string $body, array $buttons, ?string $imageUrl = null, ?string $footer = null): WaMessage
+    public function queueButtons(WaConversation $conversation, string $body, array $buttons, ?string $imageUrl = null, ?string $footer = null, ?string $videoUrl = null): WaMessage
     {
         return $this->queueOutbound($conversation, 'interactive', $body, [
             'kind' => 'buttons',
             'buttons' => $buttons,
             'image' => $imageUrl,
+            'video' => $videoUrl,
             'footer' => $footer,
         ]);
     }
@@ -170,6 +171,7 @@ class OutboxService
                         isset($media['image']) ? (string) $media['image'] : null,
                         isset($media['header_text']) ? (string) $media['header_text'] : null,
                         isset($media['footer']) ? (string) $media['footer'] : null,
+                        isset($media['video']) ? (string) $media['video'] : null,
                     );
                 }
             } elseif ($type === 'image') {

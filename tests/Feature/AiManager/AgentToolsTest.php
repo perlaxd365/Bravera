@@ -375,6 +375,36 @@ class AgentToolsTest extends TestCase
             && $request['interactive']['header']['image']['link'] === 'https://res.cloudinary.com/demo/image/upload/producto.jpg');
     }
 
+    public function test_envia_una_tarjeta_con_video(): void
+    {
+        Http::fake([
+            '*' => Http::response(['messages' => [['id' => 'wamid.VID-1']]], 200),
+        ]);
+
+        $conversation = $this->conversation();
+
+        $result = $this->tools()->call('wa_send_buttons', [
+            'conversation_id' => $conversation->id,
+            'body' => "Limpiavidrios Magnético\n• 1 unidad: S/ 23.90\n• 2 unidades: S/ 44",
+            'video_url' => 'https://res.cloudinary.com/demo/video/upload/v1/producto.mp4',
+            'buttons' => [
+                ['id' => 'qty:1', 'title' => '1 unidad'],
+                ['id' => 'qty:2', 'title' => '2 unidades'],
+                ['id' => 'wholesale', 'title' => 'Por mayor'],
+            ],
+        ]);
+
+        $outbound = WaMessage::query()->find($result['outbound_message_id']);
+
+        $this->assertSame('interactive', $outbound->type);
+        $this->assertSame('buttons', $outbound->media['kind']);
+        $this->assertSame('https://res.cloudinary.com/demo/video/upload/v1/producto.mp4', $outbound->media['video']);
+
+        Http::assertSent(fn ($request) => $request['type'] === 'interactive'
+            && $request['interactive']['header']['type'] === 'video'
+            && $request['interactive']['header']['video']['link'] === 'https://res.cloudinary.com/demo/video/upload/v1/producto.mp4');
+    }
+
     public function test_envia_agencias_como_lista_interactiva(): void
     {
         ShalomAgency::create([
