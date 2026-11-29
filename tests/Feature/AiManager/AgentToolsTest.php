@@ -10,6 +10,7 @@ use App\Models\OrderItem;
 use App\Models\Payment;
 use App\Models\Product;
 use App\Models\ProductVariant;
+use App\Models\ShalomAgency;
 use App\Models\Supplier;
 use App\Models\SupplierVariant;
 use App\Models\User;
@@ -339,6 +340,79 @@ class AgentToolsTest extends TestCase
         $this->assertTrue($result['handoff']);
         $this->assertSame('handoff', $conversation->fresh()->status);
         $this->assertNotNull($conversation->fresh()->handoff_at);
+    }
+
+    public function test_envia_una_tarjeta_con_botones(): void
+    {
+        Http::fake([
+            '*' => Http::response(['messages' => [['id' => 'wamid.BTN-1']]], 200),
+        ]);
+
+        $conversation = $this->conversation();
+
+        $result = $this->tools()->call('wa_send_buttons', [
+            'conversation_id' => $conversation->id,
+            'body' => "Limpiavidrios Magnético\nPrecio: S/ 22.90\n2 unidades: S/ 43",
+            'image_url' => 'https://res.cloudinary.com/demo/image/upload/producto.jpg',
+            'buttons' => [
+                ['id' => 'qty:1', 'title' => '1 unidad'],
+                ['id' => 'qty:2', 'title' => '2 unidades'],
+                ['id' => 'info', 'title' => 'Más info'],
+            ],
+            'footer' => 'Envío Shalom se paga al recoger',
+        ]);
+
+        $outbound = WaMessage::query()->find($result['outbound_message_id']);
+
+        $this->assertSame('interactive', $outbound->type);
+        $this->assertSame(MessageStatus::SENT, $outbound->status);
+        $this->assertSame('buttons', $outbound->media['kind']);
+        $this->assertCount(3, $outbound->media['buttons']);
+
+        Http::assertSent(fn ($request) => $request['type'] === 'interactive'
+            && $request['interactive']['type'] === 'button'
+            && count($request['interactive']['action']['buttons']) === 3
+            && $request['interactive']['header']['image']['link'] === 'https://res.cloudinary.com/demo/image/upload/producto.jpg');
+    }
+
+    public function test_envia_agencias_como_lista_interactiva(): void
+    {
+        ShalomAgency::create([
+            'code' => 'LIST-AGENCY',
+            'department' => 'ÁNCASH',
+            'province' => 'SANTA',
+            'district' => 'CHIMBOTE',
+            'address' => 'Av. José Gálvez 123',
+            'modality' => 'Regular',
+            'latitude' => -9.08,
+            'longitude' => -78.58,
+            'active' => true,
+        ]);
+
+        Http::fake([
+            '*nominatim.openstreetmap.org*' => Http::response([], 200),
+            '*' => Http::response(['messages' => [['id' => 'wamid.LIST-1']]], 200),
+        ]);
+
+        $conversation = $this->conversation();
+
+        $result = $this->tools()->call('wa_send_agency_list', [
+            'conversation_id' => $conversation->id,
+            'location' => 'Chimbote',
+            'limit' => 3,
+        ]);
+
+        $this->assertTrue($result['sent']);
+
+        $outbound = WaMessage::query()->find($result['outbound_message_id']);
+
+        $this->assertSame('interactive', $outbound->type);
+        $this->assertSame('list', $outbound->media['kind']);
+        $this->assertSame('agency:'.$result['agencies'][0]['id'], $outbound->media['sections'][0]['rows'][0]['id']);
+
+        Http::assertSent(fn ($request) => str_contains($request->url(), 'graph.facebook.com')
+            && $request['type'] === 'interactive'
+            && $request['interactive']['type'] === 'list');
     }
 
     public function test_envia_una_imagen_de_producto(): void

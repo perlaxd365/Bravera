@@ -94,9 +94,12 @@ class AgentOrchestrator:
             draft = self._safe_tool("order_draft_get", {"conversation_id": conversation_id}, run_id)
             has_active_draft = isinstance(draft, dict) and bool(draft.get("product_id"))
 
-            if is_buyer or has_active_draft:
+            body_text = ((item.get("message") or {}).get("body") or "").strip()
+            strong_personal = self._strong_personal(body_text)
+
+            if is_buyer or has_active_draft or not strong_personal:
                 logger.info(
-                    "Contacto con compra/borrador activo: se responde aunque el mensaje parezca personal. run=%s",
+                    "Mensaje ambiguo o venta activa: se responde. run=%s",
                     run_id,
                 )
             else:
@@ -327,14 +330,7 @@ class AgentOrchestrator:
 
         return "", [{"role": "system", "content": content}]
 
-    def _is_personal(self, item: dict[str, Any]) -> bool:
-        """Detecta mensajes personales/familiares para no responderlos."""
-
-        body = ((item.get("message") or {}).get("body") or "").strip()
-
-        if not body:
-            return False
-
+    def _strong_personal(self, body: str) -> bool:
         lower = body.lower()
 
         personal = (
@@ -345,10 +341,22 @@ class AgentOrchestrator:
             "cumpleaños", "politica", "política", "religion", "religión",
             "futbol", "fútbol", "quien descubrio", "quién descubrió",
             "descubrio america", "descubrió américa", "chiste", "broma",
-            "te extraño", "como estas", "cómo estás", "que haces", "qué haces",
+            "te extraño",
         )
 
-        if any(keyword in lower for keyword in personal):
+        return any(keyword in lower for keyword in personal)
+
+    def _is_personal(self, item: dict[str, Any]) -> bool:
+        """Detecta mensajes personales/familiares para no responderlos."""
+
+        body = ((item.get("message") or {}).get("body") or "").strip()
+
+        if not body:
+            return False
+
+        lower = body.lower()
+
+        if self._strong_personal(body):
             return True
 
         business = (
@@ -361,6 +369,23 @@ class AgentOrchestrator:
         )
 
         if any(keyword in lower for keyword in business):
+            return False
+
+        location = (
+            "lima", "ate", "ate vitarte", "vitarte", "surco", "santiago de surco",
+            "miraflores", "san isidro", "jesus maria", "jesús maría", "la victoria",
+            "callao", "comas", "villa el salvador", "san juan de lurigancho",
+            "chorrillos", "barranco", "magdalena", "pueblo libre", "san miguel",
+            "lince", "breña", "rimac", "independencia", "los olivos", "puente piedra",
+            "carabayllo", "santa anita", "el agustino", "san luis", "la molina",
+            "surquillo", "huaycan", "chaclacayo", "lurin", "lurín", "pachacamac",
+            "san borja", "santa clara", "arequipa", "trujillo", "chiclayo", "piura",
+            "cusco", "huancayo", "ica", "cajamarca", "puno", "iquitos", "pucallpa",
+            "tumbes", "moquegua", "tacna", "ayacucho", "huánuco", "huancavelica",
+            "abancay", "chachapoyas", "moyobamba", "puerto maldonado", "cerro de pasco",
+        )
+
+        if any(keyword in lower for keyword in location):
             return False
 
         try:
@@ -529,7 +554,7 @@ class AgentOrchestrator:
         payload["run_id"] = run_id
 
         # El modelo no siempre conoce el conversation_id; lo inyecta el orquestador.
-        if name in {"order_draft_get", "order_draft_update", "payment_info", "order_create", "order_change_agency", "order_tracking", "wa_mark_personal", "wa_request_handoff"}:
+        if name in {"order_draft_get", "order_draft_update", "payment_info", "order_create", "order_change_agency", "order_tracking", "wa_mark_personal", "wa_request_handoff", "wa_send_buttons", "wa_send_agency_list"}:
             payload["conversation_id"] = conversation_id
 
         if name == "wa_send_image":
@@ -546,18 +571,19 @@ class AgentOrchestrator:
             context["ticket_text"] = str(result["ticket_text"])
 
         if name == "catalog_search":
-            self._maybe_send_product_image(result, message_id, run_id, context)
+            self._maybe_send_product_image(result, conversation_id, message_id, run_id, context)
 
         return result
 
     def _maybe_send_product_image(
         self,
         result: Any,
+        conversation_id: int,
         message_id: int,
         run_id: int,
         context: dict[str, Any],
     ) -> None:
-        """Envía la foto real cuando la búsqueda devuelve un único producto."""
+        """Envía una tarjeta del producto con botones cuando hay un único resultado."""
 
         if context.get("image_sent"):
             return
@@ -585,17 +611,36 @@ class AgentOrchestrator:
         if product.get("stock") is not None:
             caption_parts.append(f"Stock: {product.get('stock')} unidades")
 
+        caption_parts.append("2 unidades: S/ 43")
+
         try:
-            self._mcp.call_tool("wa_send_image", {
-                "message_id": message_id,
+            self._mcp.call_tool("wa_send_buttons", {
+                "conversation_id": conversation_id,
+                "body": "\n".join(caption_parts),
                 "image_url": image,
-                "caption": "\n".join(caption_parts),
+                "buttons": [
+                    {"id": "qty:1", "title": "1 unidad"},
+                    {"id": "qty:2", "title": "2 unidades"},
+                    {"id": "info", "title": "Más info"},
+                ],
+                "footer": "Envío Shalom se paga al recoger",
                 "run_id": run_id,
             })
             context["image_sent"] = True
-            logger.info("Imagen de producto enviada automáticamente: %s", product.get("name"))
+            logger.info("Tarjeta de producto enviada con botones: %s", product.get("name"))
         except (ToolError, McpError) as exc:
-            logger.warning("No se pudo enviar la imagen del producto: %s", exc)
+            logger.warning("No se pudo enviar la tarjeta del producto: %s", exc)
+
+            try:
+                self._mcp.call_tool("wa_send_image", {
+                    "message_id": message_id,
+                    "image_url": image,
+                    "caption": "\n".join(caption_parts),
+                    "run_id": run_id,
+                })
+                context["image_sent"] = True
+            except (ToolError, McpError) as fallback_exc:
+                logger.warning("Tampoco se pudo enviar la imagen de respaldo: %s", fallback_exc)
 
     def _build_messages(self, item: dict[str, Any], mode: str) -> list[dict[str, Any]]:
         contact = item.get("contact") or {}

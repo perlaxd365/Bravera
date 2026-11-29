@@ -124,14 +124,7 @@ class MessageNormalizer
 
             'button' => [(string) ($message['button']['text'] ?? ''), null],
 
-            'interactive' => [
-                (string) (
-                    $message['interactive']['button_reply']['title']
-                    ?? $message['interactive']['list_reply']['title']
-                    ?? ''
-                ),
-                $message['interactive'] ?? null,
-            ],
+            'interactive' => $this->interactiveContent($message),
 
             'image', 'video', 'document', 'audio', 'sticker' => [
                 $this->mediaCaption($message, $type),
@@ -152,6 +145,26 @@ class MessageNormalizer
 
             default => [null, $message[$type] ?? null],
         };
+    }
+
+    /**
+     * @param  array<string, mixed>  $message
+     * @return array{0: string, 1: array<string, mixed>|null}
+     */
+    private function interactiveContent(array $message): array
+    {
+        $interactive = is_array($message['interactive'] ?? null) ? $message['interactive'] : null;
+        $reply = null;
+
+        if (is_array($interactive)) {
+            $reply = $interactive['button_reply'] ?? $interactive['list_reply'] ?? null;
+        }
+
+        $title = is_array($reply) ? (string) ($reply['title'] ?? '') : '';
+        $id = is_array($reply) ? (string) ($reply['id'] ?? '') : '';
+        $body = $id !== '' ? trim($title.' ['.$id.']') : $title;
+
+        return [$body, $interactive];
     }
 
     /**

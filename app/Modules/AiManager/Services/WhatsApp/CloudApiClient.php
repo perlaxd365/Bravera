@@ -114,6 +114,113 @@ class CloudApiClient
         ]);
     }
 
+    /**
+     * Tarjeta interactiva con imagen/texto y hasta 3 botones de respuesta.
+     *
+     * @param  array<int, array{id: string, title: string}>  $buttons
+     * @return array{wa_message_id: ?string, raw: array<string, mixed>}
+     */
+    public function sendButtons(
+        string $numberKey,
+        string $to,
+        string $body,
+        array $buttons,
+        ?string $imageUrl = null,
+        ?string $headerText = null,
+        ?string $footer = null,
+    ): array {
+        $interactive = [
+            'type' => 'button',
+            'body' => ['text' => mb_substr(trim($body), 0, 1024)],
+            'action' => [
+                'buttons' => array_values(array_map(
+                    fn (array $button) => [
+                        'type' => 'reply',
+                        'reply' => [
+                            'id' => mb_substr((string) $button['id'], 0, 256),
+                            'title' => mb_substr((string) $button['title'], 0, 20),
+                        ],
+                    ],
+                    array_slice($buttons, 0, 3),
+                )),
+            ],
+        ];
+
+        if (is_string($imageUrl) && $imageUrl !== '') {
+            $interactive['header'] = ['type' => 'image', 'image' => ['link' => $imageUrl]];
+        } elseif (is_string($headerText) && trim($headerText) !== '') {
+            $interactive['header'] = ['type' => 'text', 'text' => mb_substr(trim($headerText), 0, 60)];
+        }
+
+        if (is_string($footer) && trim($footer) !== '') {
+            $interactive['footer'] = ['text' => mb_substr(trim($footer), 0, 60)];
+        }
+
+        return $this->send($numberKey, [
+            'messaging_product' => 'whatsapp',
+            'recipient_type' => 'individual',
+            'to' => $this->normalizeRecipient($to),
+            'type' => 'interactive',
+            'interactive' => $interactive,
+        ]);
+    }
+
+    /**
+     * Lista interactiva (hasta 10 filas por sección).
+     *
+     * @param  array<int, array{title: string, rows: array<int, array{id: string, title: string, description?: string}>}>  $sections
+     * @return array{wa_message_id: ?string, raw: array<string, mixed>}
+     */
+    public function sendList(
+        string $numberKey,
+        string $to,
+        string $body,
+        string $buttonText,
+        array $sections,
+        ?string $headerText = null,
+        ?string $footer = null,
+    ): array {
+        $interactive = [
+            'type' => 'list',
+            'body' => ['text' => mb_substr(trim($body), 0, 1024)],
+            'action' => [
+                'button' => mb_substr(trim($buttonText), 0, 20),
+                'sections' => array_values(array_map(
+                    fn (array $section) => [
+                        'title' => mb_substr((string) $section['title'], 0, 24),
+                        'rows' => array_values(array_map(
+                            fn (array $row) => array_filter([
+                                'id' => mb_substr((string) $row['id'], 0, 200),
+                                'title' => mb_substr((string) $row['title'], 0, 24),
+                                'description' => isset($row['description'])
+                                    ? mb_substr((string) $row['description'], 0, 72)
+                                    : null,
+                            ], fn ($value) => $value !== null),
+                            array_slice($section['rows'] ?? [], 0, 10),
+                        )),
+                    ],
+                    array_slice($sections, 0, 10),
+                )),
+            ],
+        ];
+
+        if (is_string($headerText) && trim($headerText) !== '') {
+            $interactive['header'] = ['type' => 'text', 'text' => mb_substr(trim($headerText), 0, 60)];
+        }
+
+        if (is_string($footer) && trim($footer) !== '') {
+            $interactive['footer'] = ['text' => mb_substr(trim($footer), 0, 60)];
+        }
+
+        return $this->send($numberKey, [
+            'messaging_product' => 'whatsapp',
+            'recipient_type' => 'individual',
+            'to' => $this->normalizeRecipient($to),
+            'type' => 'interactive',
+            'interactive' => $interactive,
+        ]);
+    }
+
     public function uploadMedia(string $numberKey, string $filePath, string $mime = 'image/jpeg'): string
     {
         [$phoneNumberId, $token] = $this->credentials($numberKey);

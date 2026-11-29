@@ -168,6 +168,33 @@ class AgentToolRegistry
                 'caption' => ['type' => 'string', 'maxLength' => 1024],
             ], ['message_id', 'image_url']),
 
+            $this->tool('wa_send_buttons', 'Enviar tarjeta con botones', 'Envía una tarjeta con imagen/texto y hasta 3 botones para que el cliente elija.', self::ORDINARY, [
+                'conversation_id' => ['type' => 'integer', 'minimum' => 1],
+                'body' => ['type' => 'string', 'minLength' => 1, 'maxLength' => 1024],
+                'buttons' => [
+                    'type' => 'array',
+                    'minItems' => 1,
+                    'maxItems' => 3,
+                    'items' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'id' => ['type' => 'string', 'minLength' => 1, 'maxLength' => 256],
+                            'title' => ['type' => 'string', 'minLength' => 1, 'maxLength' => 20],
+                        ],
+                        'required' => ['id', 'title'],
+                        'additionalProperties' => false,
+                    ],
+                ],
+                'image_url' => ['type' => 'string', 'maxLength' => 1000],
+                'footer' => ['type' => 'string', 'maxLength' => 60],
+            ], ['conversation_id', 'body', 'buttons']),
+
+            $this->tool('wa_send_agency_list', 'Enviar agencias Shalom como lista', 'Busca agencias Shalom cercanas y las envía como lista interactiva para que el cliente elija.', self::ORDINARY, [
+                'conversation_id' => ['type' => 'integer', 'minimum' => 1],
+                'location' => ['type' => 'string', 'minLength' => 2, 'maxLength' => 160],
+                'limit' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 10],
+            ], ['conversation_id', 'location']),
+
             $this->tool('wa_download_media', 'Descargar archivo recibido', 'Descarga la imagen o archivo que envió el cliente y devuelve su contenido para analizarlo.', self::ORDINARY, [
                 'message_id' => ['type' => 'integer', 'minimum' => 1],
                 'include_base64' => ['type' => 'boolean'],
@@ -269,6 +296,8 @@ class AgentToolRegistry
                 ),
                 'customer_lookup_dni' => $this->lookupDni($arguments),
                 'wa_send_image' => $this->sendImage($arguments),
+                'wa_send_buttons' => $this->sendButtons($arguments),
+                'wa_send_agency_list' => $this->sendAgencyList($arguments),
                 'wa_download_media' => $this->downloadMedia($arguments),
                 'order_draft_get' => $this->drafts->get($this->requireInt($arguments, 'conversation_id')),
                 'order_draft_update' => $this->updateDraft($arguments),
@@ -573,6 +602,100 @@ class AgentToolRegistry
         return [
             'outbound_message_id' => $outbound->id,
             'status' => $outbound->status->value,
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $arguments
+     * @return array<string, mixed>
+     */
+    private function sendButtons(array $arguments): array
+    {
+        $conversation = WaConversation::query()->with('contact')->find($this->requireInt($arguments, 'conversation_id'));
+
+        if ($conversation === null) {
+            throw new McpToolException('No se encontró la conversación.');
+        }
+
+        $buttons = [];
+
+        foreach ((array) ($arguments['buttons'] ?? []) as $button) {
+            if (! is_array($button)) {
+                continue;
+            }
+
+            $id = trim((string) ($button['id'] ?? ''));
+            $title = trim((string) ($button['title'] ?? ''));
+
+            if ($id === '' || $title === '') {
+                continue;
+            }
+
+            $buttons[] = ['id' => $id, 'title' => mb_substr($title, 0, 20)];
+        }
+
+        if ($buttons === []) {
+            throw new McpToolException('Debes enviar al menos un botón.');
+        }
+
+        $outbound = $this->outbox->queueButtons(
+            $conversation,
+            (string) ($arguments['body'] ?? ''),
+            $buttons,
+            isset($arguments['image_url']) ? (string) $arguments['image_url'] : null,
+            isset($arguments['footer']) ? (string) $arguments['footer'] : null,
+        );
+
+        return [
+            'outbound_message_id' => $outbound->id,
+            'status' => $outbound->status->value,
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $arguments
+     * @return array<string, mixed>
+     */
+    private function sendAgencyList(array $arguments): array
+    {
+        $conversation = WaConversation::query()->with('contact')->find($this->requireInt($arguments, 'conversation_id'));
+
+        if ($conversation === null) {
+            throw new McpToolException('No se encontró la conversación.');
+        }
+
+        $location = $this->requireString($arguments, 'location');
+        $result = $this->shalom->search($location, (int) ($arguments['limit'] ?? 5));
+        $rows = [];
+
+        foreach ($result['agencies'] as $agency) {
+            $rows[] = [
+                'id' => 'agency:'.$agency['id'],
+                'title' => mb_substr((string) $agency['address'], 0, 24),
+                'description' => mb_substr(trim(($agency['district'] ?? '').', '.($agency['province'] ?? '')), 0, 72),
+            ];
+        }
+
+        if ($rows === []) {
+            return [
+                'sent' => false,
+                'message' => 'No encontré agencias Shalom para esa ubicación.',
+            ];
+        }
+
+        $outbound = $this->outbox->queueList(
+            $conversation,
+            'Elige la agencia Shalom que prefieras:',
+            'Ver agencias',
+            [['title' => 'Agencias Shalom', 'rows' => $rows]],
+            'Agencias cerca de '.$location,
+            'El envío se paga al recoger',
+        );
+
+        return [
+            'sent' => true,
+            'outbound_message_id' => $outbound->id,
+            'agencies' => $result['agencies'],
         ];
     }
 

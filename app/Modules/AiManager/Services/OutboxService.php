@@ -46,6 +46,33 @@ class OutboxService
     }
 
     /**
+     * @param  array<int, array{id: string, title: string}>  $buttons
+     */
+    public function queueButtons(WaConversation $conversation, string $body, array $buttons, ?string $imageUrl = null, ?string $footer = null): WaMessage
+    {
+        return $this->queueOutbound($conversation, 'interactive', $body, [
+            'kind' => 'buttons',
+            'buttons' => $buttons,
+            'image' => $imageUrl,
+            'footer' => $footer,
+        ]);
+    }
+
+    /**
+     * @param  array<int, array{title: string, rows: array<int, array{id: string, title: string, description?: string}>}>  $sections
+     */
+    public function queueList(WaConversation $conversation, string $body, string $buttonText, array $sections, ?string $headerText = null, ?string $footer = null): WaMessage
+    {
+        return $this->queueOutbound($conversation, 'interactive', $body, [
+            'kind' => 'list',
+            'button_text' => $buttonText,
+            'sections' => $sections,
+            'header_text' => $headerText,
+            'footer' => $footer,
+        ]);
+    }
+
+    /**
      * @param  array<string, mixed>|null  $media
      */
     private function queueOutbound(WaConversation $conversation, string $type, ?string $body, ?array $media): WaMessage
@@ -121,7 +148,31 @@ class OutboxService
             $numberKey = $this->numberKey($conversation);
             $to = $contact->wa_id;
 
-            if ($type === 'image') {
+            if ($type === 'interactive') {
+                $kind = (string) ($media['kind'] ?? 'buttons');
+
+                if ($kind === 'list') {
+                    $result = $this->client->sendList(
+                        $numberKey,
+                        $to,
+                        $body,
+                        (string) ($media['button_text'] ?? 'Elegir'),
+                        is_array($media['sections'] ?? null) ? $media['sections'] : [],
+                        isset($media['header_text']) ? (string) $media['header_text'] : null,
+                        isset($media['footer']) ? (string) $media['footer'] : null,
+                    );
+                } else {
+                    $result = $this->client->sendButtons(
+                        $numberKey,
+                        $to,
+                        $body,
+                        is_array($media['buttons'] ?? null) ? $media['buttons'] : [],
+                        isset($media['image']) ? (string) $media['image'] : null,
+                        isset($media['header_text']) ? (string) $media['header_text'] : null,
+                        isset($media['footer']) ? (string) $media['footer'] : null,
+                    );
+                }
+            } elseif ($type === 'image') {
                 if (filled($media['link'] ?? null)) {
                     $result = $this->client->sendImage($numberKey, $to, (string) $media['link'], $body !== '' ? $body : null);
                 } else {

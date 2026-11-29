@@ -142,6 +142,52 @@ class WhatsAppWebhookTest extends TestCase
         $this->assertDatabaseCount('agent_runs', 0);
     }
 
+    public function test_guarda_la_seleccion_de_una_lista_interactiva(): void
+    {
+        $json = json_encode([
+            'object' => 'whatsapp_business_account',
+            'entry' => [[
+                'id' => 'waba-test',
+                'changes' => [[
+                    'field' => 'messages',
+                    'value' => [
+                        'messaging_product' => 'whatsapp',
+                        'metadata' => [
+                            'display_phone_number' => '51900000000',
+                            'phone_number_id' => 'phone-number-id',
+                        ],
+                        'contacts' => [[
+                            'profile' => ['name' => 'Cliente'],
+                            'wa_id' => '51988888888',
+                        ]],
+                        'messages' => [[
+                            'from' => '51988888888',
+                            'id' => 'wamid.INT-1',
+                            'timestamp' => (string) now()->timestamp,
+                            'type' => 'interactive',
+                            'interactive' => [
+                                'type' => 'list_reply',
+                                'list_reply' => [
+                                    'id' => 'agency:83',
+                                    'title' => 'Av. José Pardo',
+                                    'description' => 'Miraflores, Lima',
+                                ],
+                            ],
+                        ]],
+                    ],
+                ]],
+            ]],
+        ], JSON_UNESCAPED_UNICODE);
+
+        $this->postSigned($json)->assertOk();
+
+        $message = WaMessage::query()->where('wa_message_id', 'wamid.INT-1')->first();
+
+        $this->assertNotNull($message);
+        $this->assertSame('interactive', $message->type);
+        $this->assertSame('Av. José Pardo [agency:83]', $message->body);
+    }
+
     public function test_actualiza_el_estado_de_un_mensaje_saliente(): void
     {
         $contact = WaContact::create([
