@@ -87,7 +87,9 @@ class AgentOrchestrator:
         if not prebuilt_text:
             prebuilt_text = self._prebuilt_product_info(item, run_id, conversation_id, message_id, context)
 
-        if not prebuilt_text and self._config.ignore_personal and self._is_personal(item):
+        card_only = bool(context.get("card_only"))
+
+        if not prebuilt_text and not card_only and self._config.ignore_personal and self._is_personal(item):
             contact = item.get("contact") or {}
             tracking = self._safe_tool("order_tracking", {"conversation_id": conversation_id}, run_id)
             is_buyer = isinstance(tracking, dict) and bool(tracking.get("found"))
@@ -136,7 +138,7 @@ class AgentOrchestrator:
         cost = 0.0
         final_text = prebuilt_text
 
-        if not prebuilt_text:
+        if not prebuilt_text and not card_only:
             for _ in range(self._config.max_iterations):
                 result = self._router.chat(messages, tools, redactor=redact_messages)
 
@@ -192,24 +194,30 @@ class AgentOrchestrator:
                     )
                     tool_calls_used += 1
 
+                if context.get("card_only"):
+                    final_text = ""
+                    break
+
                 if tool_calls_used >= self._config.max_tool_calls:
                     final_text = result.completion.content
                     break
 
+        card_only = bool(context.get("card_only"))
         final_text = (final_text or "").strip()
 
         if context["ticket_text"] and context["ticket_text"] not in final_text:
             final_text = (final_text + "\n\n" + context["ticket_text"]).strip()
 
-        if not final_text:
+        if not card_only and not final_text:
             final_text = self._fallback_text(mode)
 
         latency_ms = int((time.monotonic() - started) * 1000)
 
-        self._mcp.call_tool(
-            "wa_reply",
-            {"message_id": int(message["id"]), "body": final_text, "run_id": run_id},
-        )
+        if not card_only:
+            self._mcp.call_tool(
+                "wa_reply",
+                {"message_id": int(message["id"]), "body": final_text, "run_id": run_id},
+            )
 
         self._mcp.call_tool("wa_mark_read", {"message_id": int(message["id"])})
 
@@ -457,28 +465,22 @@ class AgentOrchestrator:
         product = products[0]
         name = product.get("name") or "Limpiavidrios Magnético Doble Cara"
         price = product.get("price_range") or (
-            f"S/ {product.get('price')}" if product.get("price") is not None else None
+            f"S/ {product.get('price')}" if product.get("price") is not None else "S/ 23.90"
         )
-        stock = product.get("stock")
 
-        lines = [f"¡Claro! Te cuento sobre el *{name}*:"]
+        if context.get("card_only"):
+            return ""
 
-        if price:
-            lines.append(f"Precio: {price}")
-
-        if stock is not None:
-            lines.append(f"Stock: {stock} unidades")
-
-        lines.extend([
-            "2 unidades: S/ 43 (ahorras S/ 2.80).",
-            "Envío por Shalom: se paga al recoger (S/ 7 a S/ 10 máx.).",
-            "",
-            "Limpia ambos lados del vidrio a la vez, con cordón de seguridad. Ideal para ventanas altas o de difícil acceso.",
-            "",
-            "¿Te lo reservo? Dime cuántas unidades y a qué ciudad/provincia lo enviamos.",
-        ])
-
-        return "\n".join(lines)
+        return (
+            f"🪟 *{name}*\n\n"
+            "Limpia los dos lados del vidrio al mismo tiempo. Sin escalera, sin esfuerzo y sin contratar a nadie.\n\n"
+            "Elige tu oferta 👇\n"
+            f"• 1 unidad: {price}\n"
+            "• 2 unidades: S/ 44\n"
+            "• Por mayor: S/ 22.90 c/u (desde 3)\n\n"
+            "🚚 Envío por Shalom: se paga al recoger (S/ 7 a S/ 10 máx.).\n\n"
+            "¿Te reservo 1, 2 o al por mayor?"
+        )
 
     def _prebuilt_payment_text(
         self,
@@ -599,35 +601,55 @@ class AgentOrchestrator:
         if not image or not product.get("in_stock"):
             return
 
-        caption_parts = [str(product.get("name") or "Producto")]
-
+        name = str(product.get("name") or "Producto")
         price = product.get("price_range") or (
-            f"S/ {product.get('price')}" if product.get("price") is not None else None
+            f"S/ {product.get('price')}" if product.get("price") is not None else "S/ 23.90"
+        )
+        is_limpia = (
+            "limpiavidrios" in (str(product.get("slug") or "")).lower()
+            or "limpiavidrios" in name.lower()
+            or "magnetic" in name.lower()
         )
 
-        if price:
-            caption_parts.append(f"Precio: {price}")
-
-        if product.get("stock") is not None:
-            caption_parts.append(f"Stock: {product.get('stock')} unidades")
-
-        caption_parts.append("2 unidades: S/ 43")
+        if is_limpia:
+            body = (
+                f"🪟 *{name}*\n\n"
+                "Limpia los dos lados del vidrio al mismo tiempo. Sin escalera, sin esfuerzo y sin contratar a nadie.\n\n"
+                "Elige tu oferta 👇\n"
+                f"• 1 unidad: {price}\n"
+                "• 2 unidades: S/ 44\n"
+                "• Por mayor: S/ 22.90 c/u (desde 3)\n\n"
+                "🚚 Envío por Shalom: se paga al recoger (S/ 7 a S/ 10 máx.)."
+            )
+            buttons = [
+                {"id": "qty:1", "title": "1 unidad"},
+                {"id": "qty:2", "title": "2 unidades"},
+                {"id": "wholesale", "title": "Por mayor"},
+            ]
+        else:
+            body = (
+                f"*{name}*\n\n"
+                f"Precio: {price}\n\n"
+                "¿Te lo reservo? Elige una opción:"
+            )
+            buttons = [
+                {"id": "qty:1", "title": "1 unidad"},
+                {"id": "qty:2", "title": "2 unidades"},
+                {"id": "info", "title": "Más info"},
+            ]
 
         try:
             self._mcp.call_tool("wa_send_buttons", {
                 "conversation_id": conversation_id,
-                "body": "\n".join(caption_parts),
+                "body": body,
                 "image_url": image,
-                "buttons": [
-                    {"id": "qty:1", "title": "1 unidad"},
-                    {"id": "qty:2", "title": "2 unidades"},
-                    {"id": "info", "title": "Más info"},
-                ],
+                "buttons": buttons,
                 "footer": "Envío Shalom se paga al recoger",
                 "run_id": run_id,
             })
             context["image_sent"] = True
-            logger.info("Tarjeta de producto enviada con botones: %s", product.get("name"))
+            context["card_only"] = True
+            logger.info("Tarjeta de producto enviada con botones: %s", name)
         except (ToolError, McpError) as exc:
             logger.warning("No se pudo enviar la tarjeta del producto: %s", exc)
 
@@ -635,10 +657,11 @@ class AgentOrchestrator:
                 self._mcp.call_tool("wa_send_image", {
                     "message_id": message_id,
                     "image_url": image,
-                    "caption": "\n".join(caption_parts),
+                    "caption": body,
                     "run_id": run_id,
                 })
                 context["image_sent"] = True
+                context["card_only"] = True
             except (ToolError, McpError) as fallback_exc:
                 logger.warning("Tampoco se pudo enviar la imagen de respaldo: %s", fallback_exc)
 

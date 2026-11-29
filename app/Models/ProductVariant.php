@@ -108,6 +108,13 @@ class ProductVariant extends Model
      */
     public function quantityDiscountTiers(): array
     {
+        if ($this->product?->slug === 'limpiavidrios-magnetico-doble-cara-cordon-seguridad') {
+            return [
+                ['quantity' => 2, 'percent' => 7.95, 'badge' => '2 por S/ 44'],
+                ['quantity' => 3, 'percent' => 4.18, 'badge' => 'Por mayor S/ 22.90'],
+            ];
+        }
+
         return collect(config('brevare.quantity_discounts', []))
             ->map(function ($tier): array {
                 $mapped = [
@@ -148,6 +155,18 @@ class ProductVariant extends Model
      */
     public function unitPriceForQuantity(int $quantity): float
     {
+        if ($this->product?->slug === 'limpiavidrios-magnetico-doble-cara-cordon-seguridad') {
+            if ($quantity >= 3) {
+                return 22.90;
+            }
+
+            if ($quantity === 2) {
+                return 22.00;
+            }
+
+            return round((float) $this->sale_price, 2);
+        }
+
         $quantityDiscount = $this->quantityDiscountPercent($quantity);
         $volumePrice = (float) $this->sale_price * (1 - ($quantityDiscount / 100));
 

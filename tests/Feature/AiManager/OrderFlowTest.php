@@ -70,7 +70,7 @@ class OrderFlowTest extends TestCase
         $this->assertFalse($draft['ready']);
     }
 
-    public function test_dos_limpiavidrios_cuestan_43(): void
+    public function test_dos_limpiavidrios_cuestan_44_y_por_mayor_22_90(): void
     {
         [$conversation] = $this->seedProductAndConversation();
 
@@ -92,8 +92,10 @@ class OrderFlowTest extends TestCase
 
         ProductVariant::create([
             'product_id' => $product->id,
-            'sku' => 'LIMPIA-43',
-            'sale_price' => 22.90,
+            'sku' => 'LIMPIA-44',
+            'sale_price' => 23.90,
+            'wholesale_price' => 22.90,
+            'wholesale_min_quantity' => 3,
             'cost_price' => 10,
             'is_active' => true,
             'is_default' => true,
@@ -106,8 +108,15 @@ class OrderFlowTest extends TestCase
             'customer_name' => 'Cliente Prueba',
         ]);
 
-        $this->assertSame(21.50, (float) $draft['unit_price']);
-        $this->assertSame(43.0, (float) $draft['total']);
+        $this->assertSame(22.00, (float) $draft['unit_price']);
+        $this->assertSame(44.0, (float) $draft['total']);
+
+        $draft = app(OrderDraftService::class)->update($conversation->id, [
+            'quantity' => 3,
+        ]);
+
+        $this->assertSame(22.90, (float) $draft['unit_price']);
+        $this->assertSame(68.70, (float) $draft['total']);
     }
 
     public function test_crea_pedido_sin_afectar_stock_y_devuelve_ticket(): void
