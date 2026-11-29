@@ -36,50 +36,55 @@ class ShalomLocatorService
         $agencies = $this->agencies();
         $tokens = $this->tokens($location);
         $query = $this->normalize($location);
-        $point = $this->geocoder->geocode($location.' , Peru');
+        $point = null;
 
         $scored = [];
 
         foreach ($agencies as $agency) {
-            $text = $this->normalize(implode(' ', [
-                $agency['department'],
-                $agency['province'],
-                $agency['district'],
-                $agency['address'],
-            ]));
+            $score = $this->textScore($agency, $tokens, $query);
 
-            $score = 0;
+            if ($score > 0) {
+                $scored[] = [
+                    ...$agency,
+                    'score' => $score,
+                    'distance_km' => null,
+                ];
+            }
+        }
 
-            foreach ($tokens as $token) {
-                if (str_contains($text, $token)) {
-                    $score += 2;
+        /*
+        | Si la ciudad/provincia ya coincide con al menos 3 agencias, no hace
+        | falta geocodificar: la respuesta es inmediata. Solo se llama a
+        | Nominatim cuando el texto libre no alcanza.
+        */
+        if (count($scored) < 3) {
+            $point = $this->geocoder->geocode($location.' , Peru');
+
+            if ($point !== null) {
+                $scored = [];
+
+                foreach ($agencies as $agency) {
+                    $score = $this->textScore($agency, $tokens, $query);
+                    $distance = null;
+
+                    if ($agency['latitude'] !== null && $agency['longitude'] !== null) {
+                        $distance = round($this->distanceKm(
+                            (float) $point['lat'],
+                            (float) $point['lon'],
+                            (float) $agency['latitude'],
+                            (float) $agency['longitude'],
+                        ), 1);
+                    }
+
+                    if ($score > 0 || $distance !== null) {
+                        $scored[] = [
+                            ...$agency,
+                            'score' => $score,
+                            'distance_km' => $distance,
+                        ];
+                    }
                 }
             }
-
-            if (str_contains($text, $query)) {
-                $score += 5;
-            }
-
-            $distance = null;
-
-            if ($point !== null && $agency['latitude'] !== null && $agency['longitude'] !== null) {
-                $distance = round($this->distanceKm(
-                    (float) $point['lat'],
-                    (float) $point['lon'],
-                    (float) $agency['latitude'],
-                    (float) $agency['longitude'],
-                ), 1);
-            }
-
-            if ($score === 0 && $distance === null) {
-                continue;
-            }
-
-            $scored[] = [
-                ...$agency,
-                'score' => $score,
-                'distance_km' => $distance,
-            ];
         }
 
         usort($scored, function (array $a, array $b): int {
@@ -140,6 +145,34 @@ class ShalomLocatorService
                 ])
                 ->all();
         });
+    }
+
+    /**
+     * @param  array<string, mixed>  $agency
+     * @param  array<int, string>  $tokens
+     */
+    private function textScore(array $agency, array $tokens, string $query): int
+    {
+        $text = $this->normalize(implode(' ', [
+            $agency['department'],
+            $agency['province'],
+            $agency['district'],
+            $agency['address'],
+        ]));
+
+        $score = 0;
+
+        foreach ($tokens as $token) {
+            if (str_contains($text, $token)) {
+                $score += 2;
+            }
+        }
+
+        if (str_contains($text, $query)) {
+            $score += 5;
+        }
+
+        return $score;
     }
 
     /**
