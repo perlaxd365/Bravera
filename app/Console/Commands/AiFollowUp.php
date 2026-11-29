@@ -125,7 +125,7 @@ class AiFollowUp extends Command
         $name = trim((string) $name);
         $greeting = $name !== '' ? 'Hola '.$name : 'Hola';
 
-        return $greeting.' 👋 Quedan pocas unidades del Limpiavidrios Magnético. '
-            .'Si quieres, te reservo la tuya hoy y coordinamos el envío por Shalom. ¿Te la aparto?';
+        return $greeting.' 👋 Estamos cerrando los envíos para hoy y nos quedan últimas unidades del Limpiavidrios Magnético. '
+            .'¿Te reservamos tu limpiavidrio y coordinamos el envío para hoy?';
     }
 }
