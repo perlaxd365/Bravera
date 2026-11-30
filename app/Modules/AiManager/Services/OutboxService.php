@@ -40,6 +40,18 @@ class OutboxService
         return $this->queueOutbound($conversation, 'image', $caption, ['link' => $imageUrl]);
     }
 
+    /**
+     * @param  array<int, array{text: string}>  $bodyParameters
+     */
+    public function queueTemplate(WaConversation $conversation, string $template, string $language, array $bodyParameters = []): WaMessage
+    {
+        return $this->queueOutbound($conversation, 'template', null, [
+            'template' => $template,
+            'language' => $language,
+            'parameters' => $bodyParameters,
+        ]);
+    }
+
     public function queueImageFile(WaConversation $conversation, string $path, ?string $caption = null, string $mime = 'image/jpeg'): WaMessage
     {
         return $this->queueOutbound($conversation, 'image', $caption, ['path' => $path, 'mime' => $mime]);
@@ -181,6 +193,14 @@ class OutboxService
                     $mediaId = $this->client->uploadMedia($numberKey, (string) $media['path'], (string) ($media['mime'] ?? 'image/jpeg'));
                     $result = $this->client->sendImageById($numberKey, $to, $mediaId, $body !== '' ? $body : null);
                 }
+            } elseif ($type === 'template') {
+                $result = $this->client->sendTemplate(
+                    $numberKey,
+                    $to,
+                    (string) ($media['template'] ?? ''),
+                    (string) ($media['language'] ?? 'es'),
+                    is_array($media['parameters'] ?? null) ? $media['parameters'] : [],
+                );
             } else {
                 $result = $this->client->sendText($numberKey, $to, $body);
             }
